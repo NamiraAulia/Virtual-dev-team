@@ -23,13 +23,25 @@ export const PipelineStages: React.FC<PipelineStagesProps> = ({
   const { t } = useLanguage();
 
   // Determine state of each stage
+  const isTerminated = status === 'rejected' || status === 'failed';
   const isStage1Done = !!status;
   const isStage2Active = status === 'exploring';
-  const isStage2Done = status === 'patch_ready' || status === 'approved' || status === 'pr_created';
-  const isStage3Active = (status === 'patch_ready' || hasPatches) && !hasPr && status !== 'approved' && status !== 'pr_created';
-  const isStage3Done = status === 'approved' || status === 'pr_created' || hasPr;
-  const isStage4Done = status === 'approved' || status === 'pr_created' || hasPr;
-  const isStage4Active = status === 'patch_ready' && !hasPr;
+  const isStage2Done =
+    !isTerminated &&
+    (status === 'plan_ready' ||
+      status === 'patch_ready' ||
+      status === 'approved' ||
+      status === 'pr_created');
+  const isStage3Active =
+    !isTerminated &&
+    (status === 'plan_ready' ||
+      ((status === 'patch_ready' || hasPatches) &&
+        !hasPr &&
+        status !== 'approved' &&
+        status !== 'pr_created'));
+  const isStage3Done = !isTerminated && (status === 'approved' || status === 'pr_created' || hasPr);
+  const isStage4Done = !isTerminated && (status === 'approved' || status === 'pr_created' || hasPr);
+  const isStage4Active = !isTerminated && status === 'patch_ready' && !hasPr;
 
   return (
     <div className="grid grid-cols-1 md:grid-cols-4 gap-3">

@@ -1,18 +1,22 @@
 import React from "react";
 import {
   LayoutDashboard,
+  Users,
   Activity,
   GitPullRequest,
   ShieldCheck,
   Cpu,
   Sparkles,
   ChevronDown,
+  Building2,
 } from "lucide-react";
 import { useLanguage } from "../context/LanguageContext";
 
+export type SidebarTab = "dashboard" | "office" | "team" | "logs" | "prs";
+
 interface SidebarProps {
-  currentTab: "dashboard" | "logs" | "prs";
-  onTabChange: (tab: "dashboard" | "logs" | "prs") => void;
+  currentTab: SidebarTab;
+  onTabChange: (tab: SidebarTab) => void;
   isBackendConnected: boolean;
   selectedModel?: string;
   onModelChange: (modelId: string) => void;
@@ -34,6 +38,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
       id: "dashboard" as const,
       label: t.sidebar.commandBoard,
       icon: LayoutDashboard,
+    },
+    {
+      id: "office" as const,
+      label: t.sidebar.office2d,
+      icon: Building2,
+    },
+    {
+      id: "team" as const,
+      label: (t.sidebar as any).aiTeam || "Tim & Rapat AI",
+      icon: Users,
     },
     {
       id: "logs" as const,

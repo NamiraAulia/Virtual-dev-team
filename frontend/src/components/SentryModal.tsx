@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import { Zap, Copy, Check, Terminal } from 'lucide-react';
+import axios from 'axios';
+import { API_BASE_URL, apiClient } from '../api/client';
 
 interface SentryModalProps {
   isOpen: boolean;
@@ -18,7 +20,7 @@ export const SentryModal: React.FC<SentryModalProps> = ({
 
   if (!isOpen) return null;
 
-  const webhookUrl = `${window.location.protocol}//${window.location.hostname}:8000/api/v1/webhooks/sentry`;
+  const webhookUrl = `${API_BASE_URL}/webhooks/sentry`;
 
   const handleCopy = () => {
     navigator.clipboard.writeText(webhookUrl);
@@ -36,25 +38,20 @@ export const SentryModal: React.FC<SentryModalProps> = ({
         culprit: "src/components/UserProfileCard.tsx:42",
         location: "src/components/UserProfileCard.tsx:42",
       },
-      project_slug: "NamiraAulia/Virtual-dev-team",
+      project_slug: "NamiraAulia/gopos-app",
     };
 
     try {
-      const res = await fetch(webhookUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(testPayload),
-      });
-
-      const data = await res.json();
-      if (res.ok) {
-        setSimulationResult(`✅ Sentry Alert Simulated! Task created: ${data.task_id || 'OK'}`);
-        if (onTestTriggered) onTestTriggered();
+      const res = await apiClient.post('/webhooks/sentry', testPayload);
+      const data = res.data;
+      setSimulationResult(`✅ Sentry Alert Simulated! Task created: ${data.task_id || 'OK'}`);
+      if (onTestTriggered) onTestTriggered();
+    } catch (err: unknown) {
+      if (axios.isAxiosError(err) && err.response) {
+        setSimulationResult(`❌ Simulation Failed: ${err.response.data?.detail || err.message}`);
       } else {
-        setSimulationResult(`❌ Simulation Failed: ${data.detail || 'Error'}`);
+        setSimulationResult(`❌ Backend offline or unreachable at ${webhookUrl}`);
       }
-    } catch {
-      setSimulationResult(`❌ Backend offline or unreachable at ${webhookUrl}`);
     } finally {
       setIsSimulating(false);
     }

@@ -9,6 +9,8 @@ import { useLanguage } from '../context/LanguageContext';
 interface HeaderProps {
   onNewTaskClick: () => void;
   onSentryClick?: () => void;
+  onMorningDigestClick?: () => void;
+  onKPIClick?: () => void;
   isBackendConnected: boolean;
   activeRepo?: string;
 }
@@ -16,8 +18,10 @@ interface HeaderProps {
 export const Header: React.FC<HeaderProps> = ({
   onNewTaskClick,
   onSentryClick,
+  onMorningDigestClick,
+  onKPIClick,
   isBackendConnected,
-  activeRepo = 'payment-gateway',
+  activeRepo = 'gopos-app',
 }) => {
   const { language, setLanguage, t } = useLanguage();
 
@@ -46,8 +50,28 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
       </div>
 
-      {/* Right: Sentry Webhook, Language Switcher, & New Task Button */}
+      {/* Right: Sentry Webhook, Morning Digest, Language Switcher, & New Task Button */}
       <div className="flex items-center gap-2.5 flex-wrap">
+        {onMorningDigestClick && (
+          <button
+            onClick={onMorningDigestClick}
+            className="flex items-center gap-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 px-3 py-1.5 rounded-lg text-xs font-mono font-bold transition-all shadow-xs cursor-pointer"
+            title="Laporan Pagi Harian Virtual Dev Team"
+          >
+            <span>🌅 Laporan Pagi</span>
+          </button>
+        )}
+
+        {onKPIClick && (
+          <button
+            onClick={onKPIClick}
+            className="flex items-center gap-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 px-3 py-1.5 rounded-lg text-xs font-mono font-bold transition-all shadow-xs cursor-pointer"
+            title={t.kpi.title}
+          >
+            <span>📊 {t.kpi.buttonLabel}</span>
+          </button>
+        )}
+
         {onSentryClick && (
           <button
             onClick={onSentryClick}

@@ -1,22 +1,22 @@
-import axios from 'axios';
+import axios from "axios";
 import type {
   Task,
   TaskDetail,
   TaskCreateInput,
   TaskLogEntry,
-  ApproveResponse,
-} from '../types';
+  StandardPlan,
+} from "../types";
 
-const API_BASE_URL =
+export const API_BASE_URL =
   import.meta.env.VITE_API_URL ||
-  (typeof window !== 'undefined' && window.location.hostname !== 'localhost'
-    ? '/api/v1'
-    : 'http://localhost:8000/api/v1');
+  (typeof window !== "undefined" && window.location.hostname !== "localhost"
+    ? "/api/v1"
+    : "http://localhost:8000/api/v1");
 
 export const apiClient = axios.create({
   baseURL: API_BASE_URL,
   headers: {
-    'Content-Type': 'application/json',
+    "Content-Type": "application/json",
   },
   timeout: 120000, // 2 minutes default timeout
 });
@@ -24,7 +24,7 @@ export const apiClient = axios.create({
 export const api = {
   // Fetch all tasks
   getTasks: async (): Promise<Task[]> => {
-    const response = await apiClient.get<Task[]>('/tasks');
+    const response = await apiClient.get<Task[]>("/tasks");
     return response.data;
   },
 
@@ -36,34 +36,49 @@ export const api = {
 
   // Create new task
   createTask: async (payload: TaskCreateInput): Promise<Task> => {
-    const response = await apiClient.post<Task>('/tasks', payload);
+    const response = await apiClient.post<Task>("/tasks", payload);
     return response.data;
   },
 
   // Trigger autonomous AI exploration (with 3-minute timeout for multi-turn agentic loop)
-  runTask: async (taskId: string, language: string = 'en', model: string = 'gemini-flash-latest'): Promise<Task> => {
+  runTask: async (
+    taskId: string,
+    language: string = "en",
+    model: string = "gemini-flash-latest",
+  ): Promise<Task> => {
     const response = await apiClient.post<Task>(
       `/tasks/${taskId}/run?language=${encodeURIComponent(language)}&model=${encodeURIComponent(model)}`,
       null,
       {
         timeout: 180000,
-      }
+      },
     );
     return response.data;
   },
 
-  // Approve patches & create PR
-  approveTask: async (taskId: string, comment?: string, language: string = 'en'): Promise<ApproveResponse> => {
-    const response = await apiClient.post<ApproveResponse>(`/tasks/${taskId}/approve?language=${encodeURIComponent(language)}`, { comment }, {
-      timeout: 60000,
+  // Download unified .patch file (Mode Intip / read-only)
+  downloadPatch: async (taskId: string): Promise<void> => {
+    const response = await apiClient.get<string>(`/tasks/${taskId}/patch`, {
+      responseType: "text",
     });
-    return response.data;
+    const blob = new Blob([response.data], {
+      type: "text/x-diff;charset=utf-8",
+    });
+    const url = window.URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `task-${taskId.slice(0, 8)}.patch`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.URL.revokeObjectURL(url);
   },
-
 
   // Reject task
   rejectTask: async (taskId: string, reason?: string): Promise<Task> => {
-    const response = await apiClient.post<Task>(`/tasks/${taskId}/reject`, { reason });
+    const response = await apiClient.post<Task>(`/tasks/${taskId}/reject`, {
+      reason,
+    });
     return response.data;
   },
 
@@ -73,9 +88,16 @@ export const api = {
     return response.data;
   },
 
+  // Delete task
+  deleteTask: async (taskId: string): Promise<void> => {
+    await apiClient.delete(`/tasks/${taskId}`);
+  },
+
   // Get audit logs for task
   getTaskLogs: async (taskId: string): Promise<TaskLogEntry[]> => {
-    const response = await apiClient.get<TaskLogEntry[]>(`/tasks/${taskId}/logs`);
+    const response = await apiClient.get<TaskLogEntry[]>(
+      `/tasks/${taskId}/logs`,
+    );
     return response.data;
   },
 
@@ -87,13 +109,109 @@ export const api = {
   // Health check
   checkHealth: async (): Promise<{ status: string; message: string }> => {
     try {
-      const response = await apiClient.get('/health');
+      const response = await apiClient.get("/health");
       return response.data;
     } catch {
-      const response = await axios.get('http://localhost:8000/health');
+      const response = await axios.get("http://localhost:8000/health");
       return response.data;
     }
   },
 
-};
+  // Plan-First & Multi-Role API calls (Fase 2 & Fase 3)
+  getPlan: async (taskId: string): Promise<StandardPlan | null> => {
+    try {
+      const response = await apiClient.get<StandardPlan>(
+        `/tasks/${taskId}/plan`,
+      );
+      return response.data;
+    } catch {
+      return null;
+    }
+  },
 
+  generatePlan: async (
+    taskId: string,
+    language: string = "id",
+  ): Promise<StandardPlan> => {
+    const response = await apiClient.post<StandardPlan>(
+      `/tasks/${taskId}/plan/generate?language=${encodeURIComponent(language)}`,
+    );
+    return response.data;
+  },
+
+  decidePlan: async (
+    taskId: string,
+    decision: "approve" | "revise" | "reject",
+    selectedOption?: string,
+    notes?: string,
+    autoGeneratePatch: boolean = true,
+    language: string = "id",
+    model?: string,
+  ): Promise<Task> => {
+    const response = await apiClient.post<Task>(`/tasks/${taskId}/decide`, {
+      decision,
+      selected_option: selectedOption,
+      notes,
+      auto_generate_patch: decision === "approve" ? autoGeneratePatch : false,
+      language,
+      model,
+    });
+    return response.data;
+  },
+
+  chatWithRole: async (
+    taskId: string,
+    role: string,
+    message: string,
+    language: string = "id",
+    history: Array<{ sender: string; text: string }> = [],
+  ): Promise<{ role: string; message: string; skills_used?: string[] }> => {
+    const response = await apiClient.post(
+      `/tasks/${taskId}/chat?language=${encodeURIComponent(language)}`,
+      {
+        role,
+        message,
+        history,
+      },
+    );
+    return response.data;
+  },
+
+  conductMeeting: async (
+    taskId: string,
+    language: string = "id",
+    topic?: string,
+  ): Promise<any> => {
+    const response = await apiClient.post(
+      `/tasks/${taskId}/meeting?language=${encodeURIComponent(language)}`,
+      topic && topic.trim() ? { topic: topic.trim() } : {},
+    );
+    return response.data;
+  },
+
+  getMorningDigest: async (language: string = "id"): Promise<any> => {
+    const response = await apiClient.get(
+      `/digest/morning?language=${encodeURIComponent(language)}`,
+    );
+    return response.data;
+  },
+
+  getKPISummary: async (): Promise<any> => {
+    const response = await apiClient.get("/kpi/summary");
+    return response.data;
+  },
+
+  createEpisodicMemory: async (payload: {
+    repo_full_name?: string;
+    source?: string;
+    lesson: string;
+    tags?: string[];
+  }): Promise<any> => {
+    const response = await apiClient.post("/kpi/memories", payload);
+    return response.data;
+  },
+
+  deleteEpisodicMemory: async (memoryId: string): Promise<void> => {
+    await apiClient.delete(`/kpi/memories/${encodeURIComponent(memoryId)}`);
+  },
+};

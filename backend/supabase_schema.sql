@@ -17,9 +17,12 @@ CREATE TABLE IF NOT EXISTS tasks (
     repo_full_name TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'pending'
         CHECK (status IN ('pending', 'exploring', 'patch_ready', 'approved', 'pr_created', 'rejected')),
+    summary TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS summary TEXT;
 
 -- Index for listing tasks by status
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks (status);

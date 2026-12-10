@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Optional
+
 """
 Gemini AI Engine.
 
@@ -10,6 +12,7 @@ Includes local verification (search_block exact match) and self-repair retry loo
 Enforces a 5-round exploration guardrail and 2-attempt self-repair limit.
 """
 
+import asyncio
 import json
 import logging
 import re
@@ -24,23 +27,63 @@ from google.genai import types
 from app.domain.patch import PatchAction, PatchProposal, PatchSet
 from app.domain.task import TaskRecord
 from app.domain.task_log import TaskLogEntry
+from app.infrastructure.ai.engine_common import (
+    execute_github_tool,
+    extract_patch_set_from_text,
+    verify_patch_set_locally,
+)
+from app.infrastructure.ai.ast_verifier import verify_patch_set
 from app.infrastructure.database.supabase_client import SupabaseClient
 from app.infrastructure.events.event_bus import task_event_bus
 from app.infrastructure.github.adapter import GitHubAdapter
 
 logger = logging.getLogger(__name__)
 
+
+class TokenMetrics:
+    """Tracks token consumption and API call count per task for cost and rate limit auditing."""
+
+    def __init__(self) -> None:
+        self.api_calls: int = 0
+        self.prompt_tokens: int = 0
+        self.candidates_tokens: int = 0
+        self.total_tokens: int = 0
+
+    def record_call(self, response: Any, model: str) -> None:
+        self.api_calls += 1
+        usage = getattr(response, "usage_metadata", None)
+        if usage:
+            p = getattr(usage, "prompt_token_count", 0) or 0
+            c = getattr(usage, "candidates_token_count", 0) or 0
+            t = getattr(usage, "total_token_count", 0) or (p + c)
+            self.prompt_tokens += p
+            self.candidates_tokens += c
+            self.total_tokens += t
+            logger.info(
+                "Gemini Usage (Call #%d, Model: %s): prompt=%d, candidates=%d, total=%d | Cumulative: %d tokens across %d calls",
+                self.api_calls,
+                model,
+                p,
+                c,
+                t,
+                self.total_tokens,
+                self.api_calls,
+            )
+        else:
+            logger.info("Gemini Usage (Call #%d, Model: %s): usage_metadata not provided", self.api_calls, model)
+
+
 SYSTEM_INSTRUCTION = """You are an elite Autonomous Software Maintenance AI Engineer.
 Your mission is to investigate an issue or task in a GitHub repository, identify the root cause, and propose a precise search-and-replace patch.
 
 You have access to 3 tools to explore the codebase:
 1. list_directory(path: str): List files and folders at a directory path (use "" for root).
-2. read_file(file_path: str): Read the full content of a text file (guardrail limit ≤ 100KB).
+2. read_file(file_path: str, start_line: int | None = None, end_line: int | None = None): Read the content of a text file. Use start_line and end_line whenever possible to conserve tokens and read only relevant sections.
 3. search_code(query: str): Search for code occurrences or symbols across the repository.
 
 Operational Guidelines:
 - Explore efficiently. Start by searching or listing the relevant directory.
-- Read only the files necessary to diagnose the issue and design the fix.
+- Read only the files and specific line ranges necessary to diagnose the issue.
 - Do NOT guess file paths or contents without inspecting them with tools first.
 - When you have enough context and have formulated the exact fix, STOP calling tools and output your final response.
 
@@ -85,7 +128,7 @@ class GeminiEngine:
         "gemini-3.5-flash-lite",
     ]
     TEMPERATURE = 0.0
-    MAX_TOOL_ROUNDS = 5
+    MAX_TOOL_ROUNDS = 3
     MAX_REPAIR_ATTEMPTS = 2
 
     def __init__(
@@ -99,6 +142,7 @@ class GeminiEngine:
         self._github = github_adapter
         self._client = client or genai.Client(api_key=api_key)
         self.model_name = model_name or self.MODEL_NAME
+        self.metrics = TokenMetrics()
         logger.info(
             "GeminiEngine initialized for repo '%s' with model '%s' (temp=%s, max_rounds=%d, max_repairs=%d)",
             github_adapter.repo_full_name,
@@ -108,25 +152,25 @@ class GeminiEngine:
             self.MAX_REPAIR_ATTEMPTS,
         )
 
-    def _generate_content_with_fallback(
+    async def _generate_content_with_fallback(
         self,
         contents: list[types.Content],
         config: types.GenerateContentConfig,
     ) -> types.GenerateContentResponse:
         """
-        Calls generate_content using the configured model. If a rate limit (429),
-        quota exhaustion, or service unavailability occurs, automatically tries
-        fallback models and applies adaptive backoff retry.
+        Calls generate_content in a worker thread using the configured model.
+        If a rate limit (429), quota exhaustion, or service unavailability occurs,
+        automatically tries fallback models and applies non-blocking asyncio.sleep retry.
+        Tracks token usage metrics across calls.
         """
-        import time
-
         models_to_try = [self.model_name] + [m for m in self.FALLBACK_MODELS if m != self.model_name]
         last_error = None
 
         for attempt in range(2):
             for model_candidate in models_to_try:
                 try:
-                    response = self._client.models.generate_content(
+                    response = await asyncio.to_thread(
+                        self._client.models.generate_content,
                         model=model_candidate,
                         contents=contents,
                         config=config,
@@ -134,6 +178,7 @@ class GeminiEngine:
                     if model_candidate != self.model_name:
                         logger.info("Successfully completed request using fallback model '%s'", model_candidate)
                         self.model_name = model_candidate
+                    self.metrics.record_call(response, model_candidate)
                     return response
                 except Exception as e:
                     err_str = str(e)
@@ -153,7 +198,7 @@ class GeminiEngine:
                 delay_match = re.search(r"retry in (\d+(?:\.\d+)?)s", str(last_error))
                 retry_wait = min(float(delay_match.group(1)), 10.0) if delay_match else 5.0
                 logger.info("Gemini RPM limit reached. Auto-waiting %.1fs before retrying...", retry_wait)
-                time.sleep(retry_wait)
+                await asyncio.sleep(retry_wait)
 
         raise last_error or RuntimeError("All model candidates failed.")
 
@@ -170,13 +215,15 @@ class GeminiEngine:
             """
             return self._github.list_directory(path=path)
 
-        def read_file(file_path: str) -> dict:
+        def read_file(file_path: str, start_line: Optional[int] = None, end_line: Optional[int] = None) -> dict:
             """
-            Read the contents of a file from the repository (max 100KB).
+            Read the contents of a file from the repository, optionally specifying line range.
             Args:
                 file_path: Relative path to the file within the repository.
+                start_line: 1-indexed start line number to begin reading from (optional).
+                end_line: 1-indexed end line number to stop reading at (optional).
             """
-            return self._github.read_file(file_path=file_path)
+            return self._github.read_file(file_path=file_path, start_line=start_line, end_line=end_line)
 
         def search_code(query: str) -> list[dict]:
             """
@@ -190,99 +237,25 @@ class GeminiEngine:
 
     def _execute_tool(self, name: str, args: dict[str, Any]) -> Any:
         """Execute a tool call against the GitHub adapter with normalized tool names."""
-        try:
-            normalized = name.lower().replace("_", "")
-            if normalized == "listdirectory":
-                path = args.get("path", "")
-                return self._github.list_directory(path=path)
-            elif normalized == "readfile":
-                file_path = args.get("file_path", "") or args.get("filePath", "")
-                return self._github.read_file(file_path=file_path)
-            elif normalized == "searchcode":
-                query = args.get("query", "")
-                return self._github.search_code(query=query)
-            else:
-                logger.warning("Unrecognized tool name called: %s", name)
-                return {"error": f"Unknown tool: '{name}'"}
-        except Exception as tool_err:
-            logger.error("Execution error in tool '%s' (args=%s): %s", name, args, tool_err)
-            return {"error": f"Tool '{name}' failed: {str(tool_err)}"}
+        return execute_github_tool(self._github, name, args)
 
     def _extract_patch_set(self, response_text: str, task_id: str) -> PatchSet:
-        """
-        Extract and parse a structured PatchSet from Gemini's response text.
-        Handles markdown code blocks and raw JSON strings.
-        """
-        text = response_text.strip()
+        """Extract and parse a structured PatchSet from Gemini's response text."""
+        return extract_patch_set_from_text(response_text, task_id)
 
-        # Attempt to extract JSON from markdown code fence
-        json_match = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", text)
-        if json_match:
-            raw_json = json_match.group(1).strip()
-        else:
-            # Fallback to looking for matching outermost curly braces
-            brace_match = re.search(r"(\{[\s\S]*\})", text)
-            raw_json = brace_match.group(1).strip() if brace_match else text
-
-        try:
-            data = json.loads(raw_json)
-        except json.JSONDecodeError as err:
-            logger.error("Failed to parse PatchSet JSON from model output: %s\nOutput:\n%s", err, text)
-            raise ValueError(f"AI response is not valid JSON: {err}") from err
-
-        summary = data.get("summary", "Automated AI patch")
-        actions_raw = data.get("actions", [])
-
-        if not isinstance(actions_raw, list) or len(actions_raw) == 0:
-            raise ValueError("AI response does not contain any patch actions.")
-
-        actions = [
-            PatchProposal(
-                file_path=a.get("file_path", ""),
-                search_block=a.get("search_block", ""),
-                replace_block=a.get("replace_block", ""),
-                explanation=a.get("explanation", ""),
-            )
-            for a in actions_raw
-        ]
-
-        return PatchSet(
-            task_id=task_id,
-            summary=summary,
-            actions=actions,
+    def verify_patch_locally(
+        self,
+        patch_set: PatchSet,
+        repair_attempts_used: int = 0,
+        plan_affected_files: list[str] | None = None,
+    ) -> tuple[bool, str | None]:
+        """Verify proposed patch actions against repo files and AST syntax invariants."""
+        return verify_patch_set_locally(
+            patch_set=patch_set,
+            github=self._github,
+            repair_attempts_used=repair_attempts_used,
+            plan_affected_files=plan_affected_files,
         )
-
-    def verify_patch_locally(self, patch_set: PatchSet) -> tuple[bool, str | None]:
-        """
-        Verify that all proposed patch actions are valid against the actual repository files.
-        Checks:
-        1. Target file exists and can be read.
-        2. action.search_block exactly exists in the file content (normalized LF line endings).
-        """
-        for action in patch_set.actions:
-            try:
-                file_data = self._github.read_file(file_path=action.file_path)
-                content = file_data.get("content", "")
-            except Exception as e:
-                return False, f"File '{action.file_path}' could not be read or does not exist: {e}"
-
-            if not action.search_block or not action.search_block.strip():
-                return False, f"search_block in '{action.file_path}' is empty."
-
-            # Normalize line endings for reliable matching across platforms
-            norm_content = content.replace("\r\n", "\n")
-            norm_search = action.search_block.replace("\r\n", "\n")
-
-            if norm_search not in norm_content and norm_search.strip() not in norm_content:
-                # Provide actual snippet to assist automated self-repair
-                snippet = norm_content[:2500]
-                return False, (
-                    f"search_block was not found in file '{action.file_path}'. "
-                    f"Here is the actual file content to copy from:\n```\n{snippet}\n```\n"
-                    f"Ensure exact indentation and line breaks matching the original file."
-                )
-
-        return True, None
 
 
     def _extract_response_text(self, response: types.GenerateContentResponse) -> str:
@@ -314,9 +287,10 @@ class GeminiEngine:
         response_text: str,
         task: TaskRecord,
         contents: list[types.Content],
+        plan_affected_files: list[str] | None = None,
     ) -> PatchSet:
         """
-        Extracts PatchSet, verifies locally, and triggers self-repair retries if verification fails.
+        Extracts PatchSet, verifies locally (search match + AST), and triggers self-repair retries if verification fails.
         """
         current_text = response_text
         repair_attempt = 0
@@ -330,7 +304,11 @@ class GeminiEngine:
             else:
                 try:
                     candidate_patch_set = self._extract_patch_set(current_text, task.id)
-                    is_valid, verify_err = self.verify_patch_locally(candidate_patch_set)
+                    is_valid, verify_err = self.verify_patch_locally(
+                        candidate_patch_set,
+                        repair_attempts_used=repair_attempt,
+                        plan_affected_files=plan_affected_files,
+                    )
                     if not is_valid:
                         error_message = verify_err
                 except Exception as parse_err:
@@ -368,7 +346,7 @@ class GeminiEngine:
                     system_instruction=SYSTEM_INSTRUCTION,
                 )
 
-                repair_response = self._generate_content_with_fallback(
+                repair_response = await self._generate_content_with_fallback(
                     contents=contents,
                     config=repair_config,
                 )
@@ -397,6 +375,8 @@ class GeminiEngine:
         task: TaskRecord,
         db: SupabaseClient | None = None,
         language: str = "en",
+        plan_context: str | None = None,
+        plan_affected_files: list[str] | None = None,
     ) -> PatchSet:
         """
         Execute the autonomous agentic loop:
@@ -426,9 +406,22 @@ class GeminiEngine:
             tools=self._get_tools(),
         )
 
-        # Pre-fetch relevant files from task text to accelerate exploration
-        prefetched = self._github.prefetch_relevant_files(f"{task.title}\n{task.description}")
+        # Pre-fetch relevant files from task text (and approved plan target files) to accelerate exploration
+        prefetch_hint = f"{task.title}\n{task.description}"
+        if plan_affected_files:
+            prefetch_hint += "\n" + "\n".join(plan_affected_files)
+        prefetched = self._github.prefetch_relevant_files(prefetch_hint)
         context_blocks: list[str] = []
+
+        if plan_context:
+            context_blocks.append(f"--- [Approved Architectural Plan Specification] ---\n{plan_context}\n--- [End of Approved Plan] ---")
+
+        # Ingest project architecture context if available (Phase 1 token optimization)
+        proj_ctx = self._github.read_project_context()
+        if proj_ctx:
+            logger.info("Task id=%s | Ingested project_context.md (%d chars)", task.id, len(proj_ctx))
+            context_blocks.append(f"--- [Project Architecture Context (project_context.md)] ---\n{proj_ctx}\n--- [End of Project Context] ---")
+
         if prefetched and isinstance(prefetched, dict) and len(prefetched) > 0:
             logger.info("Task id=%s | Pre-fetched %d relevant file(s): %s", task.id, len(prefetched), list(prefetched.keys()))
             for p_path, p_content in prefetched.items():
@@ -501,7 +494,7 @@ class GeminiEngine:
             )
 
             # Call Gemini
-            response = self._generate_content_with_fallback(
+            response = await self._generate_content_with_fallback(
                 contents=contents,
                 config=config,
             )
@@ -519,7 +512,41 @@ class GeminiEngine:
                 # No function calls -> Model produced final response
                 logger.info("Task id=%s | Model produced final response in round %d.", task.id, round_counter)
                 response_text = self._extract_response_text(response)
-                return await self._resolve_and_verify_patch_set(response_text, task, contents)
+                result_patch = await self._resolve_and_verify_patch_set(
+                    response_text,
+                    task,
+                    contents,
+                    plan_affected_files=plan_affected_files,
+                )
+
+                # Log cumulative metrics
+                logger.info(
+                    "Task id=%s | Exploration Complete | API Calls: %d | Total Tokens: %d (prompt=%d, completion=%d)",
+                    task.id,
+                    self.metrics.api_calls,
+                    self.metrics.total_tokens,
+                    self.metrics.prompt_tokens,
+                    self.metrics.candidates_tokens,
+                )
+                metrics_log = TaskLogEntry(
+                    task_id=task.id,
+                    step_number=step_counter + 1,
+                    tool_name="token_usage_metrics",
+                    tool_input={"api_calls": self.metrics.api_calls},
+                    tool_output=(
+                        f"API Calls: {self.metrics.api_calls} | "
+                        f"Prompt Tokens: {self.metrics.prompt_tokens} | "
+                        f"Completion Tokens: {self.metrics.candidates_tokens} | "
+                        f"Total Tokens: {self.metrics.total_tokens}"
+                    ),
+                    created_at=datetime.now(timezone.utc),
+                )
+                if db:
+                    try:
+                        db.append_log(metrics_log)
+                    except Exception as log_err:
+                        logger.warning("Failed to record metrics log: %s", log_err)
+                return result_patch
 
             # Execute tool calls and build function responses
             tool_response_parts: list[types.Part] = []
@@ -564,7 +591,7 @@ class GeminiEngine:
             # Append tool outputs back to conversation with role='tool'
             contents.append(types.Content(role="tool", parts=tool_response_parts))
 
-        # If guardrail reached (5 rounds) and still calling tools, request immediate synthesis
+        # If guardrail reached (3 rounds) and still calling tools, request immediate synthesis
         logger.warning(
             "Task id=%s reached max tool rounds (%d). Requesting immediate final synthesis.",
             task.id,
@@ -572,7 +599,7 @@ class GeminiEngine:
         )
 
         final_prompt = (
-            "You have reached the maximum allowed tool exploration rounds (5). "
+            f"You have reached the maximum allowed tool exploration rounds ({self.MAX_TOOL_ROUNDS}). "
             "Based strictly on the information gathered so far, provide your final PatchSet JSON immediately."
         )
         contents.append(
@@ -584,7 +611,7 @@ class GeminiEngine:
             temperature=self.TEMPERATURE,
             system_instruction=SYSTEM_INSTRUCTION,
         )
-        final_response = self._generate_content_with_fallback(
+        final_response = await self._generate_content_with_fallback(
             contents=contents,
             config=final_config,
         )
@@ -593,4 +620,39 @@ class GeminiEngine:
             contents.append(final_response.candidates[0].content)
 
         response_text = self._extract_response_text(final_response)
-        return await self._resolve_and_verify_patch_set(response_text, task, contents)
+        result_patch = await self._resolve_and_verify_patch_set(
+            response_text,
+            task,
+            contents,
+            plan_affected_files=plan_affected_files,
+        )
+
+        # Log cumulative token and API call metrics
+        logger.info(
+            "Task id=%s | Exploration Complete | API Calls: %d | Total Tokens: %d (prompt=%d, completion=%d)",
+            task.id,
+            self.metrics.api_calls,
+            self.metrics.total_tokens,
+            self.metrics.prompt_tokens,
+            self.metrics.candidates_tokens,
+        )
+        metrics_log = TaskLogEntry(
+            task_id=task.id,
+            step_number=step_counter + 1,
+            tool_name="token_usage_metrics",
+            tool_input={"api_calls": self.metrics.api_calls},
+            tool_output=(
+                f"API Calls: {self.metrics.api_calls} | "
+                f"Prompt Tokens: {self.metrics.prompt_tokens} | "
+                f"Completion Tokens: {self.metrics.candidates_tokens} | "
+                f"Total Tokens: {self.metrics.total_tokens}"
+            ),
+            created_at=datetime.now(timezone.utc),
+        )
+        if db:
+            try:
+                db.append_log(metrics_log)
+            except Exception as log_err:
+                logger.warning("Failed to record metrics log: %s", log_err)
+
+        return result_patch

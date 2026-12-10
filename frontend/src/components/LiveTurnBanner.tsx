@@ -76,27 +76,6 @@ export const LiveTurnBanner: React.FC<LiveTurnBannerProps> = ({
           <span className="w-1.5 h-1.5 rounded-full bg-sky-500" />
           <span>{format(t.telemetryBanner.astInvariants, { count: searchCount })}</span>
         </div>
-
-        <div className="flex items-center gap-1.5 text-slate-700 bg-slate-50 px-2.5 py-1 rounded-md border border-slate-200">
-          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-          <span>{t.telemetryBanner.regressions}</span>
-        </div>
-
-        <div className="hidden lg:flex items-center gap-2 pl-2 border-l border-slate-200">
-          <span className="text-slate-500 text-[11px]">{t.common.elapsed}</span>
-          <span className="font-bold text-slate-800">
-            {isExploring ? '...' : '4.2s'}
-          </span>
-          <div className="w-16 h-1.5 bg-slate-100 rounded-full overflow-hidden border border-slate-200">
-            <div
-              className={`h-full ${
-                isExploring
-                  ? 'bg-indigo-600 animate-pulse w-3/4'
-                  : 'bg-emerald-500 w-full'
-              }`}
-            />
-          </div>
-        </div>
       </div>
     </div>
   );

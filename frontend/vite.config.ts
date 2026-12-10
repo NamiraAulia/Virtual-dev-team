@@ -8,4 +8,22 @@ export default defineConfig({
     tailwindcss(),
     react(),
   ],
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              name: 'react-vendor',
+              test: /node_modules[\\/](react|react-dom|@tanstack[\\/]react-query)[\\/]/,
+            },
+            {
+              name: 'ui-vendor',
+              test: /node_modules[\\/](lucide-react|react-diff-viewer-continued|prismjs|axios)[\\/]/,
+            },
+          ],
+        },
+      },
+    },
+  },
 })

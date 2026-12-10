@@ -1,11 +1,36 @@
 export type TaskStatus =
   | 'pending'
   | 'exploring'
+  | 'plan_ready'
   | 'patch_ready'
   | 'approved'
   | 'pr_created'
   | 'rejected'
   | 'failed';
+
+export interface QAReviewReport {
+  passed: boolean;
+  verdict: 'approved' | 'approved_with_warnings' | 'changes_requested';
+  qa_score: number;
+  plan_alignment_passed: boolean;
+  security_passed: boolean;
+  hygiene_passed: boolean;
+  findings: string[];
+  suggested_tests: string[];
+}
+
+export interface VerificationBreakdown {
+  passed: boolean;
+  confidence_score: number;
+  exact_match_score: number;
+  ast_score: number;
+  safety_score: number;
+  checked_files: string[];
+  checks_passed: number;
+  checks_total: number;
+  error_message?: string | null;
+  qa_review?: QAReviewReport | null;
+}
 
 export interface Task {
   id: string;
@@ -15,6 +40,9 @@ export interface Task {
   status: TaskStatus;
   pr_number?: number | string | null;
   pr_url?: string | null;
+  summary?: string | null;
+  confidence_score?: number | null;
+  verification_breakdown?: VerificationBreakdown | null;
   created_at: string;
   updated_at: string;
 }
@@ -68,4 +96,100 @@ export interface ApproveResponse {
   task: Task;
   pr_url?: string;
   pr_number?: number | string;
+}
+
+export interface PlanOption {
+  id: string; // 'A', 'B', 'C'
+  title: string;
+  steps: string[];
+  affected_files: string[];
+  estimated_effort: string;
+  risks: string;
+}
+
+export interface ImpactAssessment {
+  functionality: string;
+  data_integrity: string;
+  performance: string;
+  security: string;
+}
+
+export interface StandardPlan {
+  task_id: string;
+  problem_summary: string;
+  knowns: string[];
+  unknowns: string[];
+  options: PlanOption[];
+  impact: ImpactAssessment;
+  recommendation: string;
+  recommendation_reason: string;
+  test_suggestions: string[];
+  questions_for_owner: string[];
+  selected_option?: string | null;
+  created_at: string;
+}
+
+export interface MeetingTurn {
+  role: 'pm' | 'developer' | 'qa';
+  speaker_name: string;
+  round_number: number;
+  statement: string;
+}
+
+export interface MeetingSummary {
+  task_id: string;
+  topic: string;
+  turns: MeetingTurn[];
+  consensus_summary: string;
+  recommended_action: string;
+  created_at: string;
+}
+
+export interface MorningDigest {
+  date: string;
+  metrics: {
+    total_active_tasks: number;
+    tasks_waiting_decision: number;
+    new_issues_24h: number;
+    stale_prs_count: number;
+  };
+  greeting: string;
+  narrative_summary: string;
+  top_action_today: string;
+  formatted_markdown: string;
+  created_at: string;
+}
+
+export interface EpisodicMemoryRecord {
+  id: string;
+  repo_full_name: string;
+  source: string;
+  task_id?: string | null;
+  lesson: string;
+  tags: string[];
+  created_at: string;
+}
+
+export interface KPIMetrics {
+  total_tasks: number;
+  decided_tasks: number;
+  accepted_tasks: number;
+  rejected_tasks: number;
+  acceptance_rate_pct: number;
+  acceptance_target_met: boolean;
+  avg_turnaround_minutes: number;
+  turnaround_target_met: boolean;
+  total_prompt_tokens: number;
+  total_completion_tokens: number;
+  total_tokens: number;
+  estimated_cost_usd: number;
+  ci_self_heal_events: number;
+  pr_review_events: number;
+  episodic_memories_count: number;
+}
+
+export interface KPISummaryResponse {
+  metrics: KPIMetrics;
+  episodic_memories: EpisodicMemoryRecord[];
+  generated_at: string;
 }

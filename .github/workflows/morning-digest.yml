@@ -1,0 +1,30 @@
+name: Morning Digest Push
+
+on:
+  schedule:
+    # 01:00 UTC = 08:00 WIB (daily)
+    - cron: "0 1 * * *"
+  workflow_dispatch:
+
+jobs:
+  dispatch-digest:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Morning Digest Dispatch
+        env:
+          BACKEND_URL: ${{ secrets.BACKEND_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$BACKEND_URL" ]; then
+            echo "BACKEND_URL secret not configured; skipping external digest trigger."
+            exit 0
+          fi
+
+          AUTH_HEADER=""
+          if [ -n "$CRON_SECRET" ]; then
+            AUTH_HEADER="Authorization: Bearer $CRON_SECRET"
+          fi
+
+          curl --fail --silent --show-error -X POST \
+            ${AUTH_HEADER:+-H "$AUTH_HEADER"} \
+            "${BACKEND_URL%/}/api/v1/digest/morning/dispatch?language=id"

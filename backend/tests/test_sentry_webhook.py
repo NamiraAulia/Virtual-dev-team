@@ -34,7 +34,7 @@ class TestSentryWebhook(unittest.TestCase):
         )
         self.mock_db.create_task.return_value = mock_task
 
-        async def dummy_enqueue(task_id):
+        async def dummy_enqueue(task_id, priority=None):
             pass
 
         mock_queue.enqueue.side_effect = dummy_enqueue

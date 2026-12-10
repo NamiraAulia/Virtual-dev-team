@@ -6,6 +6,7 @@ produces and the human reviewer approves.
 """
 
 from datetime import datetime
+from typing import Optional
 
 # pyrefly: ignore [missing-import]
 from pydantic import BaseModel, Field, field_validator
@@ -46,6 +47,8 @@ class PatchSet(BaseModel):
     task_id: str = Field(..., description="UUID of the parent task")
     actions: list[PatchAction] = Field(..., description="List of search-and-replace actions")
     summary: str = Field(..., description="AI-generated summary of all changes")
+    confidence_score: Optional[float] = Field(default=None, description="Deterministic verification score (0-100)")
+    verification_details: Optional[dict] = Field(default=None, description="Breakdown of AST & search verification")
 
     @field_validator("actions")
     @classmethod

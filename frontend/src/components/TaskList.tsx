@@ -6,6 +6,7 @@ import {
   RotateCw,
   AlertCircle,
   Plus,
+  FileText,
 } from 'lucide-react';
 import type { Task, TaskStatus } from '../types';
 import { useLanguage } from '../context/LanguageContext';
@@ -33,6 +34,12 @@ const statusConfig: Record<
     text: 'text-indigo-700',
     border: 'border-indigo-200',
     icon: <RotateCw className="w-3 h-3 text-indigo-600 animate-spin" />,
+  },
+  plan_ready: {
+    bg: 'bg-blue-50',
+    text: 'text-blue-700',
+    border: 'border-blue-200',
+    icon: <FileText className="w-3 h-3 text-blue-600" />,
   },
   patch_ready: {
     bg: 'bg-emerald-50',

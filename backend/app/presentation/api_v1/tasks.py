@@ -8,22 +8,30 @@ approve tasks, and view audit logs.
 """
 
 import asyncio
+from datetime import datetime, timezone
 import json
 import logging
 from typing import Optional, List
 
 # pyrefly: ignore [missing-import]
-from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 
 from app.config import Settings, get_settings
+from app.domain.episodic_memory import EpisodicMemoryCreate
 from app.domain.patch import PatchRecord
+from app.domain.plan import StandardPlan
 from app.domain.task import TaskCreate, TaskRecord, TaskStatus
 from app.domain.task_log import TaskLogEntry
 from app.infrastructure.ai.gemini_engine import GeminiEngine
+from app.infrastructure.ai.roles import TeamRole
 from app.infrastructure.database.supabase_client import SupabaseClient
 from app.infrastructure.events.event_bus import task_event_bus
 from app.infrastructure.github.adapter import GitHubAdapter
+from app.infrastructure.security.auth import verify_api_key
+from app.infrastructure.security.sanitizer import DataSanitizer
+from app.use_cases.deliberation import deliberation_engine, MeetingSummary, RoleChatMessage
+from app.use_cases.plan_generator import plan_generator_use_case
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +68,260 @@ class ApproveResponse(BaseModel):
 
     task: TaskRecord
     pr_url: str
+
+
+class DecideRequest(BaseModel):
+    """Request model for owner decision on a plan."""
+    decision: str  # "approve", "revise", "reject"
+    selected_option: Optional[str] = None  # "A", "B", "C"
+    notes: Optional[str] = None
+    auto_generate_patch: bool = False
+    language: str = "id"
+    model: Optional[str] = None
+
+
+@router.get("/{task_id}/plan", response_model=Optional[StandardPlan])
+def get_task_plan(
+    task_id: str,
+    db: SupabaseClient = Depends(get_db),
+) -> Optional[StandardPlan]:
+    """Retrieve the 7-element Standard Plan for a task."""
+    task = db.get_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail=f"Task '{task_id}' not found")
+    return db.get_plan(task_id)
+
+
+@router.post("/{task_id}/plan/generate", response_model=StandardPlan)
+async def generate_task_plan(
+    task_id: str,
+    language: str = "id",
+    db: SupabaseClient = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    _authorized: bool = Depends(verify_api_key),
+) -> StandardPlan:
+    """Trigger the Plan-First workflow to formulate the 7-element Standard Plan."""
+    task = db.get_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail=f"Task '{task_id}' not found")
+
+    _, plan = await plan_generator_use_case.execute(
+        task_id=task_id,
+        db=db,
+        settings=settings,
+        language=language,
+    )
+    return plan
+
+
+@router.post("/{task_id}/decide", response_model=TaskRecord)
+async def decide_task_plan(
+    task_id: str,
+    body: DecideRequest,
+    db: SupabaseClient = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    _authorized: bool = Depends(verify_api_key),
+) -> TaskRecord:
+    """
+    Owner decision endpoint:
+    - approve: Accept plan with selected_option ('A', 'B', or 'C'), transitions to 'approved'
+      (and automatically synthesizes verified patch if `auto_generate_patch=True`).
+    - revise: Request revisions with feedback notes, returns to 'exploring'.
+    - reject: Reject plan, transitions to 'rejected'.
+    """
+    from datetime import datetime, timezone
+
+    task = db.get_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail=f"Task '{task_id}' not found")
+
+    decision = body.decision.lower().strip()
+    if decision == "approve":
+        if not body.selected_option or body.selected_option.upper() not in ["A", "B", "C"]:
+            raise HTTPException(
+                status_code=400,
+                detail="Approval requires selecting a valid option ('A', 'B', or 'C').",
+            )
+
+        plan = db.get_plan(task_id)
+        if plan:
+            plan.selected_option = body.selected_option.upper()
+            db.save_plan(plan)
+
+        updated_task = db.update_task_status(task_id, TaskStatus.APPROVED)
+        logger.info("API: Task id=%s APPROVED with Option %s by Owner.", task_id, body.selected_option.upper())
+
+        if body.auto_generate_patch:
+            logger.info(
+                "API: Auto-triggering PatchGeneratorUseCase for approved Option %s on task id=%s",
+                body.selected_option.upper(),
+                task_id,
+            )
+            synthesized_task, _ = await patch_generator_use_case.execute(
+                task_id=task_id,
+                db=db,
+                settings=settings,
+                language=body.language,
+                model_name=body.model,
+            )
+            return synthesized_task
+
+        return updated_task or task
+
+    elif decision == "revise":
+        log_entry = TaskLogEntry(
+            task_id=task_id,
+            step_number=100,
+            tool_name="owner_feedback",
+            tool_input={"decision": "revise", "notes": body.notes},
+            tool_output=f"Owner requested revisions: {body.notes or 'No specific notes'}",
+            created_at=datetime.now(timezone.utc),
+        )
+        db.append_log(log_entry)
+        if body.notes and body.notes.strip():
+            sanitized_lesson = DataSanitizer.sanitize_text(body.notes.strip())
+            db.save_episodic_memory(
+                EpisodicMemoryCreate(
+                    repo_full_name=task.repo_full_name,
+                    source="owner_revision",
+                    task_id=task_id,
+                    lesson=sanitized_lesson,
+                    tags=["revision", "plan_feedback"],
+                )
+            )
+        logger.info("API: Task id=%s REVISED with feedback: %s. Re-running PlanGeneratorUseCase.", task_id, body.notes)
+        revised_task, _ = await plan_generator_use_case.execute(
+            task_id=task_id,
+            db=db,
+            settings=settings,
+            language=body.language,
+            model_name=body.model,
+            feedback=body.notes,
+        )
+        return revised_task
+
+    elif decision == "reject":
+        updated_task = db.update_task_status(task_id, TaskStatus.REJECTED)
+        logger.info("API: Task id=%s REJECTED by Owner.", task_id)
+        return updated_task or task
+
+    else:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid decision '{body.decision}'. Must be 'approve', 'revise', or 'reject'.",
+        )
+
+
+class RoleChatRequest(BaseModel):
+    role: str = "pm"  # "pm", "developer", "qa"
+    message: str
+    history: list[dict[str, str]] = []
+
+
+class MeetingRequest(BaseModel):
+    topic: Optional[str] = None
+
+
+@router.post("/{task_id}/chat", response_model=RoleChatMessage)
+async def chat_with_task_role(
+    task_id: str,
+    body: RoleChatRequest,
+    language: str = "id",
+    db: SupabaseClient = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    _authorized: bool = Depends(verify_api_key),
+) -> RoleChatMessage:
+    """Chat directly with a specific virtual team member (PM, Developer, QA)."""
+    task = db.get_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail=f"Task '{task_id}' not found")
+
+    plan = db.get_plan(task_id)
+    plan_summary = plan.problem_summary if plan else None
+    memories = [m.lesson for m in db.list_episodic_memories(repo_full_name=task.repo_full_name, limit=5)]
+
+    chat_reply = await deliberation_engine.chat_with_role(
+        task_id=task_id,
+        role=body.role,
+        user_message=body.message,
+        task_title=task.title,
+        task_description=task.description,
+        plan_summary=plan_summary,
+        api_key=settings.google_generative_ai_api_key,
+        language=language,
+        history=body.history,
+        plan=plan,
+        episodic_memories=memories,
+    )
+
+    # Log dialogue
+    try:
+        log_entry = TaskLogEntry(
+            task_id=task_id,
+            step_number=888,
+            tool_name=f"chat_{body.role}",
+            tool_input={"message": body.message},
+            tool_output=chat_reply.message,
+            created_at=datetime.now(timezone.utc),
+        )
+        db.append_log(log_entry)
+    except Exception as log_err:
+        logger.warning("Failed to record chat log: %s", log_err)
+
+    return chat_reply
+
+
+@router.post("/{task_id}/meeting", response_model=MeetingSummary)
+async def conduct_task_meeting(
+    task_id: str,
+    body: Optional[MeetingRequest] = None,
+    language: str = "id",
+    db: SupabaseClient = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    _authorized: bool = Depends(verify_api_key),
+) -> MeetingSummary:
+    """
+    Run a 3-round interactive brainstorm meeting among PM, Developer, and QA:
+    Round 1: PM (Scope & Priority)
+    Round 2: Developer (Technical Approach)
+    Round 3: QA (Risks & Tests)
+    Synthesis: PM Consensus Summary
+    """
+    task = db.get_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail=f"Task '{task_id}' not found")
+
+    plan = db.get_plan(task_id)
+    plan_summary = plan.problem_summary if plan else None
+    memories = [m.lesson for m in db.list_episodic_memories(repo_full_name=task.repo_full_name, limit=5)]
+
+    summary = await deliberation_engine.conduct_meeting(
+        task_id=task_id,
+        task_title=task.title,
+        task_description=task.description,
+        plan_summary=plan_summary,
+        api_key=settings.google_generative_ai_api_key,
+        language=language,
+        topic=body.topic if body else None,
+        plan=plan,
+        episodic_memories=memories,
+    )
+
+    # Record meeting summary in task audit logs
+    try:
+        log_entry = TaskLogEntry(
+            task_id=task_id,
+            step_number=889,
+            tool_name="team_meeting_3_rounds",
+            tool_input={"task_id": task_id},
+            tool_output=f"Consensus: {summary.consensus_summary}",
+            created_at=datetime.now(timezone.utc),
+        )
+        db.append_log(log_entry)
+    except Exception as log_err:
+        logger.warning("Failed to record meeting log: %s", log_err)
+
+    return summary
 
 
 @router.post("", response_model=TaskRecord, status_code=201)
@@ -159,10 +421,31 @@ async def run_task(
     settings: Settings = Depends(get_settings),
 ) -> TaskRecord:
     """
-    Trigger AI exploration for a task via PatchGeneratorUseCase.
-    Coordinates Supabase, Gemini 2.0 Flash engine, GitHub tools, and audit logs.
+    Sequential Multi-Role Team Pipeline:
+    - If status is 'pending': Runs Detective & PM (PlanGeneratorUseCase) -> 'plan_ready'.
+    - If status is 'plan_ready': Requires Owner decision via /decide first.
+    - If status is 'approved': Runs Coder & QA (PatchGeneratorUseCase) -> 'patch_ready'.
     """
     try:
+        task = db.get_task(task_id)
+        if not task:
+            raise TaskNotFoundError(f"Task '{task_id}' not found")
+
+        if task.status == TaskStatus.PENDING:
+            updated_task, _ = await plan_generator_use_case.execute(
+                task_id=task_id,
+                db=db,
+                settings=settings,
+                language=language,
+                model_name=model,
+            )
+            return updated_task
+
+        if task.status == TaskStatus.PLAN_READY:
+            raise InvalidTaskStatusError(
+                "Plan is ready. Please approve an option (A/B/C) via /decide before running Coder & QA."
+            )
+
         updated_task, _ = await patch_generator_use_case.execute(
             task_id=task_id,
             db=db,
@@ -186,6 +469,7 @@ async def run_task(
 async def reset_task(
     task_id: str,
     db: SupabaseClient = Depends(get_db),
+    _authorized: bool = Depends(verify_api_key),
 ) -> TaskRecord:
     """Reset a task back to pending status (useful for stuck or failed tasks)."""
     task = db.get_task(task_id)
@@ -197,257 +481,70 @@ async def reset_task(
     return updated or task
 
 
-def parse_sentry_payload(payload: dict, default_repo: str) -> tuple[str, str, str]:
-    """Extract issue title, detailed description, and repo from Sentry webhook payload."""
-    title = ""
-    description_lines = []
-    repo = default_repo
-
-    # Check Sentry format: Alert webhook or Issue webhook or Event webhook
-    data = payload.get("data", {})
-    issue = data.get("issue") or payload.get("issue") or {}
-    event = data.get("event") or payload.get("event") or {}
-
-    # Extract title
-    if issue.get("title"):
-        title = issue["title"]
-    elif event.get("title"):
-        title = event["title"]
-    elif payload.get("message"):
-        title = payload["message"]
-    elif event.get("message"):
-        title = event["message"]
-    else:
-        title = "Sentry Error: Automated Issue Alert"
-
-    # Extract culprit / location
-    culprit = issue.get("culprit") or event.get("culprit") or payload.get("culprit")
-    sentry_url = issue.get("permalink") or issue.get("url") or payload.get("url") or event.get("web_url")
-
-    description_lines.append("### Sentry Automated Issue Ingestion")
-    description_lines.append(f"**Issue Title:** {title}")
-    if culprit:
-        description_lines.append(f"**Location/Culprit:** `{culprit}`")
-    if sentry_url:
-        description_lines.append(f"**Sentry Issue Link:** {sentry_url}")
-
-    # Extract stacktrace or exception details if available
-    entries = event.get("entries") if isinstance(event.get("entries"), list) else []
-    first_entry = entries[0] if len(entries) > 0 else {}
-    exception_values = (
-        first_entry.get("data", {}).get("values")
-        or (event.get("exception", {}).get("values") if isinstance(event.get("exception"), dict) else [])
-        or []
-    )
-    if exception_values:
-        description_lines.append("\n#### Exception Details:")
-        for exc in exception_values:
-            exc_type = exc.get("type", "Exception")
-            exc_val = exc.get("value", "")
-            description_lines.append(f"- **{exc_type}**: {exc_val}")
-
-            # Stacktrace frames
-            frames = exc.get("stacktrace", {}).get("frames", [])
-            if frames:
-                description_lines.append("\n```text")
-                for f in frames[-5:]:  # Last 5 frames
-                    filename = f.get("filename") or f.get("abs_path") or "unknown"
-                    lineno = f.get("lineno", "?")
-                    function = f.get("function", "?")
-                    context_line = f.get("context_line", "").strip()
-                    description_lines.append(f"  File \"{filename}\", line {lineno}, in {function}")
-                    if context_line:
-                        description_lines.append(f"    {context_line}")
-                description_lines.append("```")
-    elif payload.get("description"):
-        description_lines.append(f"\n{payload['description']}")
-
-    # Extract repo from tags if present
-    tags = event.get("tags") or issue.get("tags") or []
-    if isinstance(tags, list):
-        for tag in tags:
-            if isinstance(tag, list) and len(tag) >= 2:
-                if tag[0] in ("repo", "repository", "github_repo"):
-                    repo = tag[1]
-            elif isinstance(tag, dict):
-                if tag.get("key") in ("repo", "repository", "github_repo"):
-                    repo = tag.get("value", repo)
-
-    return title, "\n".join(description_lines), repo
-
-
-async def _run_ai_pipeline_background(
+@router.delete("/{task_id}")
+def delete_task(
     task_id: str,
-    language: str,
-    settings: Settings,
-):
-    """Background task to run AI exploration without blocking webhook response."""
-    db = SupabaseClient(url=settings.supabase_url, key=settings.supabase_service_role_key)
-    try:
-        logger.info("Sentry Webhook: Starting background AI exploration for task id=%s", task_id)
-        await patch_generator_use_case.execute(
-            task_id=task_id,
-            db=db,
-            settings=settings,
-            language=language,
-        )
-        logger.info("Sentry Webhook: Completed AI exploration for task id=%s", task_id)
-    except Exception as e:
-        logger.error(
-            "Sentry Webhook: Background AI exploration failed for task id=%s: %s",
-            task_id,
-            e,
-            exc_info=True,
-        )
+    db: SupabaseClient = Depends(get_db),
+    _authorized: bool = Depends(verify_api_key),
+) -> dict[str, str]:
+    """Delete a task and its associated patches/logs."""
+    task = db.get_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail=f"Task '{task_id}' not found")
+    db.delete_task(task_id)
+    logger.info("API: Deleted task id=%s", task_id)
+    return {"status": "deleted", "task_id": task_id}
 
 
-@router.post("/webhook/sentry", status_code=201)
-async def sentry_webhook(
-    request: Request,
-    background_tasks: BackgroundTasks,
+
+
+@router.get("/{task_id}/patch")
+def export_task_patch(
+    task_id: str,
     db: SupabaseClient = Depends(get_db),
     settings: Settings = Depends(get_settings),
-):
-    """
-    Webhook endpoint to automatically ingest issues from Sentry.
-    Parses the error payload, creates a Task in Supabase, and triggers
-    AI exploration in the background.
-    """
-    try:
-        payload = await request.json()
-    except Exception:
-        raise HTTPException(status_code=400, detail="Invalid JSON payload")
+    _authorized: bool = Depends(verify_api_key),
+) -> Response:
+    """Export all patches for a task as a downloadable unified diff (.patch)."""
+    from app.use_cases.patch_export import generate_unified_patch
 
-    title, description, repo = parse_sentry_payload(payload, default_repo=settings.target_repo)
-
-    task_create = TaskCreate(
-        title=title[:200],
-        description=description,
-        repo_full_name=repo or settings.target_repo,
-    )
-    task = db.create_task(task_create)
-    logger.info("Sentry Webhook: Successfully created task id=%s for '%s'", task.id, title)
-
-    # Auto-run AI exploration in background
-    background_tasks.add_task(
-        _run_ai_pipeline_background,
-        task_id=task.id,
-        language="id",
-        settings=settings,
-    )
-
-    return {
-        "status": "success",
-        "message": "Task created and AI exploration triggered",
-        "task_id": task.id,
-        "task": task,
-    }
-
-
-
-
-@router.post("/{task_id}/approve", response_model=ApproveResponse)
-def approve_task(
-    task_id: str,
-    language: str = "en",
-    db: SupabaseClient = Depends(get_db),
-    settings: Settings = Depends(get_settings),
-) -> ApproveResponse:
-    """
-    Approve all patches for a task and create a Pull Request.
-
-    Flow:
-    1. Validate task is in 'patch_ready' status
-    2. Create branch ai-fix/task-{id}
-    3. Commit all approved patches
-    4. Open PR to main
-    5. Update task status to 'pr_created'
-    """
     task = db.get_task(task_id)
     if not task:
         raise HTTPException(status_code=404, detail=f"Task '{task_id}' not found")
 
-    if task.status != TaskStatus.PATCH_READY:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Task must be in 'patch_ready' status to approve. Current: '{task.status.value}'",
-        )
-
     patches = db.get_patches_by_task(task_id)
     if not patches:
-        raise HTTPException(status_code=400, detail="No patches found for this task")
+        raise HTTPException(status_code=400, detail="No patches available to export for this task")
 
-    # Convert PatchRecords back to PatchActions for the adapter
-    from app.domain.patch import PatchAction
-
-    patch_actions = [
-        PatchAction(
-            file_path=p.file_path,
-            search_block=p.search_block,
-            replace_block=p.replace_block,
-            explanation=p.explanation,
-        )
-        for p in patches
-        if p.status == "pending" or p.status == "approved"
-    ]
-
-    if not patch_actions:
-        raise HTTPException(status_code=400, detail="No approved/pending patches to apply")
-
-    # Execute PR pipeline
     github = GitHubAdapter(
         token=settings.github_personal_access_token,
         repo_full_name=task.repo_full_name,
     )
+    patch_text = generate_unified_patch(patches, github=github)
+    filename = f"task-{task_id[:8]}.patch"
+    return Response(
+        content=patch_text,
+        media_type="text/x-diff; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
-    branch_name = f"ai-fix/task-{task_id[:8]}"
 
-    try:
-        github.create_branch(branch_name)
-        commit_msg = f"perbaikan: {task.title}" if language == "id" else f"fix: {task.title}"
-        github.commit_changes(
-            branch=branch_name,
-            patches=patch_actions,
-            commit_message=commit_msg,
-        )
-
-        if language == "id":
-            pr_body = (
-                f"## Perbaikan Otomatis oleh AI Dev Engine\n\n"
-                f"**Tugas:** {task.title}\n"
-                f"**Deskripsi:** {task.description}\n\n"
-                f"### Rincian Perubahan\n"
-                + "\n".join(
-                    f"- `{p.file_path}`: {p.explanation}" for p in patch_actions
-                )
-            )
-        else:
-            pr_body = (
-                f"## Automated Fix by AI Dev Engine\n\n"
-                f"**Task:** {task.title}\n"
-                f"**Description:** {task.description}\n\n"
-                f"### Changes\n"
-                + "\n".join(
-                    f"- `{p.file_path}`: {p.explanation}" for p in patch_actions
-                )
-            )
-
-        pr_url = github.create_pull_request(
-            branch=branch_name,
-            title=f"[AI Fix] {task.title}",
-            body=pr_body,
-        )
-    except Exception as e:
-        logger.error("PR pipeline failed for task %s: %s", task_id, e)
-        raise HTTPException(status_code=500, detail=f"Failed to create PR: {str(e)}")
-
-    # Update statuses
-    db.update_task_status(task_id, TaskStatus.PR_CREATED)
-    for p in patches:
-        db.update_patch_status(p.id, "approved")
-
-    updated_task = db.get_task(task_id)
-    return ApproveResponse(task=updated_task, pr_url=pr_url)
+@router.post("/{task_id}/approve", response_model=ApproveResponse)
+async def approve_task(
+    task_id: str,
+    language: str = "en",
+    db: SupabaseClient = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    _authorized: bool = Depends(verify_api_key),
+) -> ApproveResponse:
+    """Disabled in Mode Intip (read-only): use GET /tasks/{task_id}/patch instead."""
+    raise HTTPException(
+        status_code=403,
+        detail=(
+            "Read-only mode (Mode Intip) is active: /approve and GitHub PR creation are disabled. "
+            f"Use GET /api/v1/tasks/{task_id}/patch to download the .patch file."
+        ),
+    )
 
 
 class RejectRequest(BaseModel):
@@ -460,6 +557,7 @@ def reject_task(
     task_id: str,
     body: Optional[RejectRequest] = None,
     db: SupabaseClient = Depends(get_db),
+    _authorized: bool = Depends(verify_api_key),
 ) -> TaskRecord:
     """
     Reject the patches proposed for a task.
@@ -474,7 +572,18 @@ def reject_task(
         db.update_patch_status(p.id, "rejected")
 
     updated_task = db.update_task_status(task_id, TaskStatus.REJECTED)
-    logger.info("API: Task id=%s was rejected (reason: %s)", task_id, body.reason if body else "None")
+    reason_text = body.reason if body and body.reason else "No reason provided"
+    db.append_log(
+        TaskLogEntry(
+            task_id=task_id,
+            step_number=999,
+            tool_name="owner_rejected",
+            tool_input={"reason": reason_text},
+            tool_output=f"Rejected: {reason_text}",
+            created_at=datetime.now(timezone.utc),
+        )
+    )
+    logger.info("API: Task id=%s was rejected (reason: %s)", task_id, reason_text)
     return updated_task or task
 
 
