@@ -42,9 +42,19 @@ export const KPIModal: React.FC<KPIModalProps> = ({ isOpen, onClose, activeRepo 
   };
 
   useEffect(() => {
-    if (isOpen) {
-      loadSummary();
-    }
+    if (!isOpen) return;
+    let active = true;
+    api
+      .getKPISummary()
+      .then((res) => {
+        if (active) setData(res);
+      })
+      .catch((err) => {
+        console.error('Failed to load KPI summary', err);
+      });
+    return () => {
+      active = false;
+    };
   }, [isOpen]);
 
   if (!isOpen) return null;

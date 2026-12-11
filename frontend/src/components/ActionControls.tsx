@@ -33,7 +33,6 @@ export const ActionControls: React.FC<ActionControlsProps> = ({
   onReject,
   onReset,
   isRunLoading,
-  isApproveLoading: _isApproveLoading,
   isRejectLoading,
   isResetLoading = false,
 }) => {

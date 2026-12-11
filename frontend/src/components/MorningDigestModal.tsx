@@ -24,22 +24,24 @@ export const MorningDigestModal: React.FC<MorningDigestModalProps> = ({
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
-    if (isOpen) {
-      loadDigest();
-    }
+    if (!isOpen) return;
+    let active = true;
+    const fetchDigest = async () => {
+      setIsLoading(true);
+      try {
+        const data = await api.getMorningDigest('id');
+        if (active) setDigest(data);
+      } catch {
+        // Failed to load
+      } finally {
+        if (active) setIsLoading(false);
+      }
+    };
+    void fetchDigest();
+    return () => {
+      active = false;
+    };
   }, [isOpen]);
-
-  const loadDigest = async () => {
-    setIsLoading(true);
-    try {
-      const data = await api.getMorningDigest('id');
-      setDigest(data);
-    } catch {
-      // Failed to load
-    } finally {
-      setIsLoading(false);
-    }
-  };
 
   const handleCopy = () => {
     if (digest?.formatted_markdown) {

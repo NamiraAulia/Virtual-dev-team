@@ -19,7 +19,7 @@ const DUMMY_SEQUENCE: Array<{ role: AgentRole; tool: string; labelId: string; la
   { role: 'idle', tool: 'done', labelId: 'Selesai! Siap download .patch', labelEn: 'Done! Ready to download .patch' },
 ];
 
-export function deriveAgentRoleFromLogs(
+function deriveAgentRoleFromLogs(
   status: TaskStatus | undefined,
   logs: TaskLogEntry[],
   isExploring: boolean,

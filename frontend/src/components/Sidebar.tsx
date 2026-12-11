@@ -46,7 +46,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     },
     {
       id: "team" as const,
-      label: (t.sidebar as any).aiTeam || "Tim & Rapat AI",
+      label: (t.sidebar as Record<string, string>).aiTeam || "Tim & Rapat AI",
       icon: Users,
     },
     {

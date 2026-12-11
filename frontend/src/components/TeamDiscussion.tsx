@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import { useState } from 'react';
 import {
   Users,
   Send,
@@ -40,13 +40,6 @@ export const TeamDiscussion: React.FC<TeamDiscussionProps> = ({ task }) => {
   const [isSending, setIsSending] = useState(false);
   const [meetingSummary, setMeetingSummary] = useState<MeetingSummary | null>(null);
   const [isMeetingRunning, setIsMeetingRunning] = useState(false);
-
-  useEffect(() => {
-    setMessages([]);
-    setMeetingSummary(null);
-    setInputMessage('');
-    setMeetingTopic('');
-  }, [task?.id]);
 
   if (!task) {
     return (

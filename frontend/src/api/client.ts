@@ -5,6 +5,10 @@ import type {
   TaskCreateInput,
   TaskLogEntry,
   StandardPlan,
+  MeetingSummary,
+  MorningDigest,
+  KPISummaryResponse,
+  EpisodicMemoryRecord,
 } from "../types";
 
 export const API_BASE_URL =
@@ -181,7 +185,7 @@ export const api = {
     taskId: string,
     language: string = "id",
     topic?: string,
-  ): Promise<any> => {
+  ): Promise<MeetingSummary> => {
     const response = await apiClient.post(
       `/tasks/${taskId}/meeting?language=${encodeURIComponent(language)}`,
       topic && topic.trim() ? { topic: topic.trim() } : {},
@@ -189,14 +193,14 @@ export const api = {
     return response.data;
   },
 
-  getMorningDigest: async (language: string = "id"): Promise<any> => {
+  getMorningDigest: async (language: string = "id"): Promise<MorningDigest> => {
     const response = await apiClient.get(
       `/digest/morning?language=${encodeURIComponent(language)}`,
     );
     return response.data;
   },
 
-  getKPISummary: async (): Promise<any> => {
+  getKPISummary: async (): Promise<KPISummaryResponse> => {
     const response = await apiClient.get("/kpi/summary");
     return response.data;
   },
@@ -206,7 +210,7 @@ export const api = {
     source?: string;
     lesson: string;
     tags?: string[];
-  }): Promise<any> => {
+  }): Promise<EpisodicMemoryRecord> => {
     const response = await apiClient.post("/kpi/memories", payload);
     return response.data;
   },

@@ -97,13 +97,6 @@ function DashboardContent() {
     (selectedTaskId && tasks.some((t) => t.id === selectedTaskId) ? selectedTaskId : null) ||
     (tasks.length > 0 ? tasks[0].id : '');
 
-  // Synchronize selectedTaskId if tasks are loaded and none currently set
-  useEffect(() => {
-    if (tasks.length > 0 && (!selectedTaskId || !tasks.some((t) => t.id === selectedTaskId))) {
-      setSelectedTaskId(tasks[0].id);
-    }
-  }, [tasks, selectedTaskId]);
-
   // 2. Health check
   useEffect(() => {
     const check = async () => {
@@ -158,7 +151,9 @@ function DashboardContent() {
   });
 
   const activePlan: StandardPlan | null | undefined =
-    planData && ('plan' in (planData as any) ? (planData as any).plan : (planData as StandardPlan));
+    planData && typeof planData === 'object' && 'plan' in planData
+      ? (planData as { plan?: StandardPlan | null }).plan
+      : (planData as StandardPlan | null | undefined);
 
   // Real-time Server-Sent Events (SSE) Stream
   useEffect(() => {
@@ -505,7 +500,7 @@ function DashboardContent() {
 
           {currentTab === 'team' && (
             <div className="space-y-5">
-              <TeamDiscussion task={activeTask} />
+              <TeamDiscussion key={activeTask?.id || 'none'} task={activeTask} />
             </div>
           )}
 
