@@ -19,6 +19,7 @@ from app.config import Settings, get_settings
 from app.domain.task import TaskCreate, TaskRecord
 from app.infrastructure.database.supabase_client import SupabaseClient
 from app.infrastructure.queue.task_queue import task_queue
+from app.infrastructure.security.auth import verify_sentry_signature
 
 logger = logging.getLogger(__name__)
 
@@ -99,6 +100,7 @@ async def handle_sentry_webhook(
     payload: dict[str, Any],
     db: SupabaseClient = Depends(get_db),
     settings: Settings = Depends(get_settings),
+    _verified: bool = Depends(verify_sentry_signature),
 ) -> SentryWebhookResponse:
     """
     Handle incoming Sentry.io HTTP POST webhooks.
@@ -133,8 +135,8 @@ async def handle_sentry_webhook(
     )
     created_task = db.create_task(task_input)
 
-    # Enqueue task for background rate-limited AI execution
-    await task_queue.enqueue(created_task.id)
+    # Enqueue task for background rate-limited AI execution with High priority (Sentry error)
+    await task_queue.enqueue(created_task.id, priority=1)
 
     return SentryWebhookResponse(
         status="created",

@@ -18,9 +18,14 @@ from typing import Any
 
 import httpx
 
-from app.domain.patch import PatchAction, PatchProposal, PatchSet
+from app.domain.patch import PatchProposal, PatchSet
 from app.domain.task import TaskRecord
 from app.domain.task_log import TaskLogEntry
+from app.infrastructure.ai.engine_common import (
+    execute_github_tool,
+    extract_patch_set_from_text,
+    verify_patch_set_locally,
+)
 from app.infrastructure.database.supabase_client import SupabaseClient
 from app.infrastructure.events.event_bus import task_event_bus
 from app.infrastructure.github.adapter import GitHubAdapter
@@ -143,107 +148,23 @@ class OpenRouterEngine:
         ]
 
     def _execute_tool(self, name: str, args: dict[str, Any]) -> Any:
-        normalized = name.lower().replace("_", "")
-        if normalized == "listdirectory":
-            path = args.get("path", "")
-            return self._github.list_directory(path=path)
-        elif normalized == "readfile":
-            file_path = args.get("file_path", "") or args.get("filePath", "")
-            return self._github.read_file(file_path=file_path)
-        elif normalized == "searchcode":
-            query = args.get("query", "")
-            return self._github.search_code(query=query)
-        else:
-            logger.warning("Unrecognized tool name called: %s", name)
-            return {"error": f"Unknown tool: '{name}'"}
+        return execute_github_tool(self._github, name, args)
 
     def _extract_patch_set(self, response_text: str, task_id: str) -> PatchSet:
-        text = response_text.strip()
-        data = None
+        return extract_patch_set_from_text(response_text, task_id)
 
-        # 1. First, search for fenced ```json ... ``` code blocks
-        for json_match in re.finditer(r"```(?:json)?\s*([\s\S]*?)\s*```", text):
-            candidate = json_match.group(1).strip()
-            try:
-                parsed = json.loads(candidate)
-                if isinstance(parsed, dict) and "actions" in parsed:
-                    data = parsed
-                    break
-            except Exception:
-                continue
-
-        # 2. If not found in code fence, scan for { ... } containing "actions"
-        if data is None:
-            for start_idx in range(len(text)):
-                if text[start_idx] == '{':
-                    for end_idx in range(len(text), start_idx + 5, -1):
-                        if text[end_idx - 1] == '}':
-                            substring = text[start_idx:end_idx].strip()
-                            if '"actions"' in substring:
-                                try:
-                                    parsed = json.loads(substring)
-                                    if isinstance(parsed, dict) and "actions" in parsed:
-                                        data = parsed
-                                        break
-                                except Exception:
-                                    continue
-                    if data:
-                        break
-
-        # 3. Fallback to direct json.loads
-        if data is None:
-            try:
-                data = json.loads(text)
-            except json.JSONDecodeError as err:
-                logger.error("Failed to parse PatchSet JSON: %s\nText: %s", err, text)
-                raise ValueError(f"AI response is not valid JSON: {err}") from err
-
-        summary = data.get("summary", "Automated AI patch")
-        actions_raw = data.get("actions", [])
-        if not isinstance(actions_raw, list) or len(actions_raw) == 0:
-            raise ValueError("AI response does not contain any patch actions.")
-
-        actions = [
-            PatchProposal(
-                file_path=a.get("file_path", ""),
-                action=PatchAction.MODIFY,
-                search_block=a.get("search_block", ""),
-                replace_block=a.get("replace_block", ""),
-                explanation=a.get("explanation", ""),
-            )
-            for a in actions_raw
-        ]
-
-        return PatchSet(task_id=task_id, summary=summary, actions=actions)
-
-    def verify_patch_locally(self, patch_set: PatchSet) -> tuple[bool, str | None]:
-        for action in patch_set.actions:
-            if not action.file_path:
-                return False, "Patch action is missing 'file_path'."
-            if not action.search_block:
-                return False, f"Patch action for '{action.file_path}' is missing 'search_block'."
-
-            try:
-                file_data = self._github.read_file(action.file_path)
-            except Exception as e:
-                return False, f"Could not read target file '{action.file_path}': {e}"
-
-            content = file_data.get("content", "")
-            if not content:
-                return False, f"Target file '{action.file_path}' is empty or could not be retrieved."
-
-            norm_content = content.replace("\r\n", "\n")
-            norm_search = action.search_block.replace("\r\n", "\n")
-
-            if norm_search not in norm_content and norm_search.strip() not in norm_content:
-                snippet = norm_content[:2500]
-                return False, (
-                    f"search_block was not found in file '{action.file_path}'. "
-                    f"Here is actual file content to copy from:\n```\n{snippet}\n```\n"
-                    f"Ensure exact indentation and line breaks."
-                )
-
-        return True, None
+    def verify_patch_locally(
+        self,
+        patch_set: PatchSet,
+        repair_attempts_used: int = 0,
+        plan_affected_files: list[str] | None = None,
+    ) -> tuple[bool, str | None]:
+        return verify_patch_set_locally(
+            patch_set=patch_set,
+            github=self._github,
+            repair_attempts_used=repair_attempts_used,
+            plan_affected_files=plan_affected_files,
+        )
 
     async def _call_openrouter(
         self,
@@ -301,6 +222,8 @@ class OpenRouterEngine:
         task: TaskRecord,
         db: SupabaseClient | None = None,
         language: str = "en",
+        plan_context: str | None = None,
+        plan_affected_files: list[str] | None = None,
     ) -> PatchSet:
         logger.info(
             "Starting OpenRouter exploration for task id=%s (model=%s, language=%s)",
@@ -317,9 +240,14 @@ class OpenRouterEngine:
                 "The JSON schema keys, file paths, search_block, and replace_block must remain exact code and must NOT be translated."
             )
 
-        # Pre-fetch relevant files from task text to accelerate exploration
-        prefetched = self._github.prefetch_relevant_files(f"{task.title}\n{task.description}")
+        # Pre-fetch relevant files from task text (and approved plan target files) to accelerate exploration
+        prefetch_hint = f"{task.title}\n{task.description}"
+        if plan_affected_files:
+            prefetch_hint += "\n" + "\n".join(plan_affected_files)
+        prefetched = self._github.prefetch_relevant_files(prefetch_hint)
         context_blocks: list[str] = []
+        if plan_context:
+            context_blocks.append(f"--- [Approved Architectural Plan Specification] ---\n{plan_context}\n--- [End of Approved Plan] ---")
         if prefetched and isinstance(prefetched, dict) and len(prefetched) > 0:
             logger.info("OpenRouter Task id=%s | Pre-fetched %d relevant file(s): %s", task.id, len(prefetched), list(prefetched.keys()))
             for p_path, p_content in prefetched.items():
@@ -405,7 +333,12 @@ class OpenRouterEngine:
                 text_tool_calls = self._extract_text_tool_calls(content_text)
                 if not text_tool_calls:
                     # Truly final synthesis response
-                    return await self._resolve_and_verify(content_text, task, messages)
+                    return await self._resolve_and_verify(
+                        content_text,
+                        task,
+                        messages,
+                        plan_affected_files=plan_affected_files,
+                    )
 
             # Handle standard OpenAI tool_calls
             if tool_calls:
@@ -484,13 +417,19 @@ class OpenRouterEngine:
         final_data = await self._call_openrouter(messages=messages, tools=None)
         final_choices = final_data.get("choices", [])
         final_text = final_choices[0].get("message", {}).get("content", "") if final_choices else ""
-        return await self._resolve_and_verify(final_text, task, messages)
+        return await self._resolve_and_verify(
+            final_text,
+            task,
+            messages,
+            plan_affected_files=plan_affected_files,
+        )
 
     async def _resolve_and_verify(
         self,
         response_text: str,
         task: TaskRecord,
         messages: list[dict[str, Any]],
+        plan_affected_files: list[str] | None = None,
     ) -> PatchSet:
         current_text = response_text
         repair_attempt = 0
@@ -501,7 +440,11 @@ class OpenRouterEngine:
 
             try:
                 candidate = self._extract_patch_set(current_text, task.id)
-                is_valid, verify_err = self.verify_patch_locally(candidate)
+                is_valid, verify_err = self.verify_patch_locally(
+                    candidate,
+                    repair_attempts_used=repair_attempt,
+                    plan_affected_files=plan_affected_files,
+                )
                 if not is_valid:
                     error_message = verify_err
             except Exception as e:

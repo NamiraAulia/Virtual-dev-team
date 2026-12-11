@@ -82,7 +82,15 @@ class TestPatchGeneratorUseCase(unittest.IsolatedAsyncioTestCase):
 
         # Verify status transitions
         self.mock_db.update_task_status.assert_any_call("task-uuid-1234", TaskStatus.EXPLORING)
-        self.mock_db.update_task_status.assert_any_call("task-uuid-1234", TaskStatus.PATCH_READY)
+        patch_ready_calls = [
+            call
+            for call in self.mock_db.update_task_status.call_args_list
+            if len(call.args) >= 2 and call.args[1] == TaskStatus.PATCH_READY
+        ]
+        self.assertEqual(len(patch_ready_calls), 1)
+        self.assertEqual(patch_ready_calls[0].args[0], "task-uuid-1234")
+        self.assertEqual(patch_ready_calls[0].kwargs.get("summary"), self.mock_patch_set.summary)
+        self.assertIn("qa_review", patch_ready_calls[0].kwargs.get("verification_breakdown", {}))
 
         # Verify patches persisted
         self.mock_db.save_patches.assert_called_once_with(self.mock_patch_set.actions, "task-uuid-1234")

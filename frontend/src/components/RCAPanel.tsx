@@ -4,10 +4,13 @@ import {
   ChevronDown,
   ChevronRight,
   Shield,
-  Terminal,
+  ShieldCheck,
+  ShieldAlert,
   Activity,
   FileCode,
   Flame,
+  CheckCircle2,
+  AlertTriangle,
 } from 'lucide-react';
 import type { Task, PatchRecord, TaskLogEntry } from '../types';
 import { useLanguage } from '../context/LanguageContext';
@@ -20,8 +23,6 @@ interface RCAPanelProps {
 
 export const RCAPanel: React.FC<RCAPanelProps> = ({ task, patches, logs = [] }) => {
   const { t, format, language } = useLanguage();
-  const [isCrashTraceOpen, setIsCrashTraceOpen] = useState(true);
-  const [isReproOpen, setIsReproOpen] = useState(false);
   const [isTraceOpen, setIsTraceOpen] = useState(false);
 
   if (!task) {
@@ -33,14 +34,32 @@ export const RCAPanel: React.FC<RCAPanelProps> = ({ task, patches, logs = [] }) 
   }
 
   const patch = patches[0];
-  const defaultSummaryEn = 'During high-concurrency token refresh cycles, req.user.session is evicted from Redis before the controller completes validation, causing null pointer dereference at line 142. Synthesizer introduced optional chaining and an explicit 401 unauthenticated guard contract.';
-  const defaultSummaryId = 'Pada siklus pembaruan token konkurensi tinggi, req.user.session dikeluarkan dari Redis sebelum controller menyelesaikan validasi, menyebabkan dereferensi null pointer pada baris 142. Sintesis menambahkan optional chaining dan proteksi eksplisit 401 unauthenticated.';
+  const defaultSummaryEn = 'Patch actions generated for review.';
+  const defaultSummaryId = 'Aksi patch telah dibuat untuk ditinjau.';
 
   const summary =
+    task.summary ||
     patch?.summary ||
+    patch?.explanation ||
     (task.status === 'patch_ready' || task.status === 'approved' || task.status === 'pr_created'
       ? (language === 'id' ? defaultSummaryId : defaultSummaryEn)
       : t.rcaPanel.investigationInProgress);
+
+  const vb = task.verification_breakdown;
+  const hasRealVerification = Boolean(task.confidence_score != null || vb);
+  const displayScore = task.confidence_score ?? vb?.confidence_score ?? 0;
+  const matchScore = vb?.exact_match_score ?? 0;
+  const astScore = vb?.ast_score ?? 0;
+  const safetyScore = vb?.safety_score ?? 0;
+  const checksLabel = vb
+    ? `${vb.checks_passed}/${vb.checks_total} (${Math.round((vb.checks_passed / Math.max(1, vb.checks_total)) * 100)}%)`
+    : '—';
+  const targetBlastFiles =
+    vb?.checked_files && vb.checked_files.length > 0
+      ? vb.checked_files.join(', ')
+      : patches.length > 0
+      ? Array.from(new Set(patches.map((p) => p.file_path))).join(', ')
+      : task.repo_full_name;
 
   const shortTaskId = task.id.slice(0, 8).toUpperCase();
   const repoName = task.repo_full_name.split('/')[1] || task.repo_full_name;
@@ -99,30 +118,48 @@ export const RCAPanel: React.FC<RCAPanelProps> = ({ task, patches, logs = [] }) 
               <Sparkles className="w-3.5 h-3.5 text-indigo-600" />
               <span>{t.rcaPanel.confidenceScore}</span>
             </div>
-            <span className="text-xs font-mono font-bold text-emerald-700">
-              {t.rcaPanel.deterministic}
+            <span
+              className={`text-xs font-mono font-bold ${
+                hasRealVerification ? 'text-emerald-700' : 'text-slate-500'
+              }`}
+            >
+              {hasRealVerification
+                ? format(t.rcaPanel.deterministicVerified, { score: displayScore })
+                : t.rcaPanel.awaitingVerification}
             </span>
           </div>
 
           {/* Progress Breakdown Bar */}
           <div className="h-2 bg-slate-200 rounded-full overflow-hidden flex">
-            <div className="bg-emerald-500 h-full w-1/2" title={t.rcaPanel.testsInvariant} />
-            <div className="bg-indigo-500 h-full w-[30%]" title={t.rcaPanel.astInvariant} />
-            <div className="bg-amber-500 h-full w-[20%]" title={t.rcaPanel.linterInvariant} />
+            <div
+              className="bg-emerald-500 h-full transition-all duration-300"
+              style={{ width: `${matchScore}%` }}
+              title={format(t.rcaPanel.matchScoreDynamic, { score: matchScore })}
+            />
+            <div
+              className="bg-indigo-500 h-full transition-all duration-300"
+              style={{ width: `${astScore}%` }}
+              title={format(t.rcaPanel.astScoreDynamic, { score: astScore })}
+            />
+            <div
+              className="bg-amber-500 h-full transition-all duration-300"
+              style={{ width: `${safetyScore}%` }}
+              title={format(t.rcaPanel.safetyScoreDynamic, { score: safetyScore })}
+            />
           </div>
 
-          <div className="flex items-center justify-between text-[10px] font-mono text-slate-600 pt-0.5">
+          <div className="flex items-center justify-between text-[10px] font-mono text-slate-600 pt-0.5 flex-wrap gap-1">
             <span className="flex items-center gap-1">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-              {t.rcaPanel.testsInvariant}
+              {format(t.rcaPanel.matchScoreDynamic, { score: matchScore })}
             </span>
             <span className="flex items-center gap-1">
               <span className="w-1.5 h-1.5 rounded-full bg-indigo-500" />
-              {t.rcaPanel.astInvariant}
+              {format(t.rcaPanel.astScoreDynamic, { score: astScore })}
             </span>
             <span className="flex items-center gap-1">
               <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-              {t.rcaPanel.linterInvariant}
+              {format(t.rcaPanel.safetyScoreDynamic, { score: safetyScore })}
             </span>
           </div>
         </div>
@@ -150,7 +187,7 @@ export const RCAPanel: React.FC<RCAPanelProps> = ({ task, patches, logs = [] }) 
           <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-lg flex items-center justify-between">
             <span className="text-slate-500 text-[11px]">{t.rcaPanel.unitTests}</span>
             <span className="font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200">
-              24/24 (100%)
+              {checksLabel}
             </span>
           </div>
 
@@ -172,78 +209,108 @@ export const RCAPanel: React.FC<RCAPanelProps> = ({ task, patches, logs = [] }) 
           </div>
         </div>
 
-        <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs font-mono">
-          <span className="text-slate-500 text-[11px] flex items-center gap-1.5">
+        <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs font-mono gap-2">
+          <span className="text-slate-500 text-[11px] flex items-center gap-1.5 shrink-0">
             <Shield className="w-3.5 h-3.5 text-indigo-600" />
             {t.rcaPanel.blastRadius}
           </span>
-          <span className="font-semibold text-slate-800 bg-slate-100 px-2 py-0.5 rounded border border-slate-200 text-[11px]">
-            /api/v1/auth/refresh
+          <span
+            className="font-semibold text-slate-800 bg-slate-100 px-2 py-0.5 rounded border border-slate-200 text-[11px] truncate max-w-[220px]"
+            title={targetBlastFiles}
+          >
+            {targetBlastFiles}
           </span>
         </div>
       </div>
 
-      {/* Collapsible Diagnostics: Crash Trace */}
-      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs">
-        <button
-          onClick={() => setIsCrashTraceOpen(!isCrashTraceOpen)}
-          className="w-full px-4 py-2.5 bg-slate-50 hover:bg-slate-100/80 flex items-center justify-between text-xs font-mono font-bold text-slate-800 transition-colors cursor-pointer"
+      {/* QA Reviewer Gatekeeper Card (Level 4 Step 2) */}
+      {vb?.qa_review && (
+        <div
+          className={`bg-white border rounded-xl p-4 shadow-xs space-y-3 ${
+            vb.qa_review.verdict === 'changes_requested'
+              ? 'border-rose-300'
+              : vb.qa_review.verdict === 'approved_with_warnings'
+              ? 'border-amber-300'
+              : 'border-emerald-200'
+          }`}
         >
-          <span className="flex items-center gap-2">
-            <Terminal className="w-3.5 h-3.5 text-rose-600" />
-            {t.rcaPanel.crashTraceTitle}
-          </span>
-          {isCrashTraceOpen ? (
-            <ChevronDown className="w-4 h-4 text-slate-400" />
-          ) : (
-            <ChevronRight className="w-4 h-4 text-slate-400" />
-          )}
-        </button>
-
-        {isCrashTraceOpen && (
-          <div className="p-3 bg-slate-900 text-slate-100 font-mono text-[11px] leading-relaxed overflow-x-auto">
-            <div className="text-rose-400 font-bold mb-1">
-              TypeError: Cannot read properties of undefined (reading 'token')
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-mono font-bold text-slate-800 tracking-wide uppercase">
+              {vb.qa_review.verdict === 'changes_requested' ? (
+                <ShieldAlert className="w-4 h-4 text-rose-600" />
+              ) : (
+                <ShieldCheck className="w-4 h-4 text-emerald-600" />
+              )}
+              <span>{t.rcaPanel.qaGatekeeperTitle}</span>
             </div>
-            <div className="text-slate-400">
-              {'  at refreshToken (src/controllers/auth-controller.ts:142:35)'}
-            </div>
-            <div className="text-slate-500">
-              {'  at Layer.handle [as handle_request] (node_modules/express/lib/router/layer.js:95:5)'}
-            </div>
-            <div className="text-slate-500">
-              {'  at next (node_modules/express/lib/router/route.js:144:13)'}
-            </div>
-            <div className="text-emerald-400 mt-1">
-              Context: redis_cluster_eviction_event (event_id: 0x9f18a)
-            </div>
+            <span
+              className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold border ${
+                vb.qa_review.verdict === 'changes_requested'
+                  ? 'bg-rose-50 text-rose-700 border-rose-200'
+                  : vb.qa_review.verdict === 'approved_with_warnings'
+                  ? 'bg-amber-50 text-amber-800 border-amber-200'
+                  : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+              }`}
+            >
+              {vb.qa_review.verdict === 'changes_requested'
+                ? t.rcaPanel.qaChangesRequested
+                : vb.qa_review.verdict === 'approved_with_warnings'
+                ? t.rcaPanel.qaWarnings
+                : t.rcaPanel.qaApproved}{' '}
+              ({vb.qa_review.qa_score}%)
+            </span>
           </div>
-        )}
-      </div>
 
-      {/* Collapsible Diagnostics: Local Repro Command */}
-      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs">
-        <button
-          onClick={() => setIsReproOpen(!isReproOpen)}
-          className="w-full px-4 py-2.5 bg-slate-50 hover:bg-slate-100/80 flex items-center justify-between text-xs font-mono font-bold text-slate-800 transition-colors cursor-pointer"
-        >
-          <span className="flex items-center gap-2">
-            <Terminal className="w-3.5 h-3.5 text-slate-600" />
-            {t.rcaPanel.localReproTitle}
-          </span>
-          {isReproOpen ? (
-            <ChevronDown className="w-4 h-4 text-slate-400" />
-          ) : (
-            <ChevronRight className="w-4 h-4 text-slate-400" />
-          )}
-        </button>
-
-        {isReproOpen && (
-          <div className="p-3 bg-slate-50 text-slate-800 font-mono text-[11px] border-t border-slate-200">
-            <code>npm test -- --grep "auth token refresh concurrency"</code>
+          <div className="flex flex-wrap gap-1.5 text-[10px] font-mono">
+            {[
+              { label: t.rcaPanel.qaPlanAlignment, ok: vb.qa_review.plan_alignment_passed },
+              { label: t.rcaPanel.qaSecurityAudit, ok: vb.qa_review.security_passed },
+              { label: t.rcaPanel.qaDiffHygiene, ok: vb.qa_review.hygiene_passed },
+            ].map((item) => (
+              <span
+                key={item.label}
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border ${
+                  item.ok
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    : 'bg-amber-50 text-amber-800 border-amber-200'
+                }`}
+              >
+                {item.ok ? (
+                  <CheckCircle2 className="w-3 h-3" />
+                ) : (
+                  <AlertTriangle className="w-3 h-3" />
+                )}
+                {item.label}
+              </span>
+            ))}
           </div>
-        )}
-      </div>
+
+          {vb.qa_review.findings.length > 0 && (
+            <ul className="space-y-1 text-xs text-slate-700">
+              {vb.qa_review.findings.map((finding, idx) => (
+                <li key={idx} className="leading-relaxed">
+                  • {finding}
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {vb.qa_review.suggested_tests.length > 0 && (
+            <div className="pt-2 border-t border-slate-100 space-y-1.5">
+              <div className="text-[10px] font-mono font-bold text-slate-500 uppercase">
+                {t.rcaPanel.qaSuggestedTests}
+              </div>
+              <ul className="space-y-1 text-[11px] font-mono text-slate-700 bg-slate-50 p-2.5 rounded-lg border border-slate-200">
+                {vb.qa_review.suggested_tests.map((testItem, idx) => (
+                  <li key={idx} className="leading-relaxed">
+                    {idx + 1}. {testItem}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Collapsible Diagnostics: Agent Tool Trace */}
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs">

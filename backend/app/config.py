@@ -60,11 +60,44 @@ class Settings(BaseSettings):
         ),
     )
 
-    # Default target repository — can be overridden per task
-    target_repo: str = "NamiraAulia/Virtual-dev-team"
+    # Default target repository — can be overridden per task or environment
+    target_repo: str = Field(
+        default="NamiraAulia/gopos-app",
+        validation_alias=AliasChoices("target_repo", "github_repo"),
+    )
+
+    # Security & Protection Settings
+    api_auth_token: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("api_auth_token", "virtual_dev_team_api_token"),
+    )
+    sentry_dsn: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("sentry_dsn"),
+    )
+    sentry_webhook_secret: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("sentry_webhook_secret"),
+    )
+    discord_webhook_url: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("discord_webhook_url", "discord_alert_webhook"),
+    )
+    cron_secret: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("cron_secret"),
+    )
+    cors_allowed_origins: list[str] = Field(
+        default_factory=lambda: [
+            "http://localhost:3000",
+            "http://localhost:5173",
+            "http://127.0.0.1:5173",
+            "http://localhost:8000",
+        ],
+        validation_alias=AliasChoices("cors_allowed_origins"),
+    )
 
 
-@lru_cache
 def get_settings() -> Settings:
-    """Singleton accessor for application settings."""
+    """Application settings accessor (re-reads .env so token updates take effect immediately)."""
     return Settings()

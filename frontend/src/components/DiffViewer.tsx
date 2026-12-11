@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import ReactDiffViewer, { DiffMethod } from 'react-diff-viewer-continued';
 import {
   FileCode,
-  CheckCircle2,
 } from 'lucide-react';
 import type { PatchRecord, PatchAction } from '../types';
 import { useLanguage } from '../context/LanguageContext';
@@ -126,29 +125,10 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({ patches }) => {
           />
         </div>
 
-        {/* Verification Summary Strip */}
-        <div className="p-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between flex-wrap gap-2 text-xs font-mono">
-          <div className="flex items-center gap-3 text-slate-700">
-            <span className="flex items-center gap-1 text-emerald-700 font-bold">
-              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-              {t.diffViewer.testsPassed}
-            </span>
-            <span className="text-slate-500">
-              {t.diffViewer.coverage} <strong className="text-slate-800">94.2%</strong> (+1.8%)
-            </span>
-            <span className="text-slate-500">
-              {t.diffViewer.linter} <strong className="text-slate-800">{t.diffViewer.linterZeroWarnings}</strong>
-            </span>
-          </div>
-
-          <div className="flex items-center gap-2 text-slate-500 text-[11px]">
-            <span className="text-emerald-700 font-semibold bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-              {t.diffViewer.astVerifiedSafe}
-            </span>
-            <span className="hidden sm:inline">
-              {t.diffViewer.ephemeralSandbox}
-            </span>
-          </div>
+        {/* Real Patch Summary Strip */}
+        <div className="p-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between flex-wrap gap-2 text-xs font-mono text-slate-600">
+          <span>{allActions.length} patch</span>
+          <span>{allActions[0]?.file_path ?? '—'}</span>
         </div>
       </div>
     );
@@ -255,29 +235,10 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({ patches }) => {
         />
       </div>
 
-      {/* Verification Summary Strip */}
-      <div className="p-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between flex-wrap gap-2 text-xs font-mono">
-        <div className="flex items-center gap-3 text-slate-700">
-          <span className="flex items-center gap-1 text-emerald-700 font-bold">
-            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-            {t.diffViewer.testsPassed}
-          </span>
-          <span className="text-slate-500">
-            {t.diffViewer.coverage} <strong className="text-slate-800">94.2%</strong> (+1.8%)
-          </span>
-          <span className="text-slate-500">
-            {t.diffViewer.linter} <strong className="text-slate-800">{t.diffViewer.linterZeroWarnings}</strong>
-          </span>
-        </div>
-
-        <div className="flex items-center gap-2 text-slate-500 text-[11px]">
-          <span className="text-emerald-700 font-semibold bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-            {t.diffViewer.astVerifiedSafe}
-          </span>
-          <span className="hidden sm:inline">
-            {t.diffViewer.ephemeralSandbox}
-          </span>
-        </div>
+      {/* Real Patch Summary Strip */}
+      <div className="p-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between flex-wrap gap-2 text-xs font-mono text-slate-600">
+        <span>{allActions.length} patch</span>
+        <span>{currentAction.file_path}</span>
       </div>
     </div>
   );

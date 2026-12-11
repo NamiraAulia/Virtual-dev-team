@@ -45,7 +45,7 @@ class TestGeminiEngine(unittest.IsolatedAsyncioTestCase):
         engine = GeminiEngine(api_key="dummy-key", github_adapter=self.mock_github)
         self.assertEqual(engine.MODEL_NAME, "gemini-flash-latest")
         self.assertEqual(engine.TEMPERATURE, 0.0)
-        self.assertEqual(engine.MAX_TOOL_ROUNDS, 5)
+        self.assertEqual(engine.MAX_TOOL_ROUNDS, 3)
         self.assertEqual(engine.MAX_REPAIR_ATTEMPTS, 2)
 
         tools = engine._get_tools()
@@ -63,7 +63,7 @@ class TestGeminiEngine(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(res_list[0]["name"], "main.py")
 
         res_read = engine._execute_tool("read_file", {"file_path": "main.py"})
-        self.mock_github.read_file.assert_called_once_with(file_path="main.py")
+        self.mock_github.read_file.assert_called_once_with(file_path="main.py", start_line=None, end_line=None)
         self.assertIn("def run", res_read["content"])
 
         res_search = engine._execute_tool("search_code", {"query": "error"})
@@ -191,8 +191,8 @@ class TestGeminiEngine(unittest.IsolatedAsyncioTestCase):
 
         # Verify tool was called
         self.mock_github.search_code.assert_called_once_with(query="error")
-        # Verify audit log was recorded
-        mock_db.append_log.assert_called_once()
+        # Verify audit log and token metrics were recorded
+        self.assertGreaterEqual(mock_db.append_log.call_count, 1)
         self.assertEqual(mock_client.models.generate_content.call_count, 2)
 
     async def test_self_repair_retry_flow(self):
@@ -242,10 +242,10 @@ class TestGeminiEngine(unittest.IsolatedAsyncioTestCase):
         # 1 initial call + 1 repair call
         self.assertEqual(mock_client.models.generate_content.call_count, 2)
 
-    async def test_guardrail_5_rounds_limit(self):
+    async def test_guardrail_3_rounds_limit(self):
         mock_client = MagicMock()
 
-        # Create 5 rounds of tool calling
+        # Create 3 rounds of tool calling
         call_part = types.Part(function_call=types.FunctionCall(name="list_directory", args={"path": ""}))
         tool_resp = MagicMock()
         tool_resp.candidates = [MagicMock(content=types.Content(role="model", parts=[call_part]))]
@@ -253,13 +253,13 @@ class TestGeminiEngine(unittest.IsolatedAsyncioTestCase):
         tool_resp.text = None
 
         final_json = json.dumps({
-            "summary": "Forced synthesis after 5 rounds",
+            "summary": "Forced synthesis after 3 rounds",
             "actions": [
                 {
                     "file_path": "main.py",
                     "search_block": "print('error')",
                     "replace_block": "print('fallback')",
-                    "explanation": "Synthesized patch from 5 rounds of data",
+                    "explanation": "Synthesized patch from 3 rounds of data",
                 }
             ]
         })
@@ -268,16 +268,16 @@ class TestGeminiEngine(unittest.IsolatedAsyncioTestCase):
         final_resp.function_calls = None
         final_resp.text = final_json
 
-        # 5 tool calling responses + 1 final forced synthesis response
-        mock_client.models.generate_content.side_effect = [tool_resp] * 5 + [final_resp]
+        # 3 tool calling responses + 1 final forced synthesis response
+        mock_client.models.generate_content.side_effect = [tool_resp] * 3 + [final_resp]
 
         engine = GeminiEngine(api_key="dummy-key", github_adapter=self.mock_github, client=mock_client)
         patch_set = await engine.run_exploration(self.sample_task)
 
-        self.assertEqual(patch_set.summary, "Forced synthesis after 5 rounds")
+        self.assertEqual(patch_set.summary, "Forced synthesis after 3 rounds")
         self.assertEqual(len(patch_set.actions), 1)
-        # Verify exactly 6 generate_content calls (5 exploration turns + 1 final forced turn)
-        self.assertEqual(mock_client.models.generate_content.call_count, 6)
+        # Verify exactly 4 generate_content calls (3 exploration turns + 1 final forced turn)
+        self.assertEqual(mock_client.models.generate_content.call_count, 4)
 
     async def test_prefetch_accelerates_exploration(self):
         self.mock_github.prefetch_relevant_files.return_value = {

@@ -7,6 +7,7 @@ and the task lifecycle status enum.
 
 from datetime import datetime
 from enum import Enum
+from typing import Optional
 
 # pyrefly: ignore [missing-import]
 from pydantic import BaseModel, Field
@@ -17,6 +18,7 @@ class TaskStatus(str, Enum):
 
     PENDING = "pending"
     EXPLORING = "exploring"
+    PLAN_READY = "plan_ready"
     PATCH_READY = "patch_ready"
     APPROVED = "approved"
     PR_CREATED = "pr_created"
@@ -43,5 +45,10 @@ class TaskRecord(BaseModel):
     description: str
     repo_full_name: str
     status: TaskStatus
+    pr_number: Optional[int] = None
+    pr_url: Optional[str] = None
+    summary: Optional[str] = None
+    confidence_score: Optional[float] = None
+    verification_breakdown: Optional[dict] = None
     created_at: datetime
     updated_at: datetime

@@ -6,6 +6,7 @@ Autonomous AI Virtual Dev Team — Backend Entry Point.
 FastAPI application with CORS, API routes, Sentry error monitoring, and health check.
 """
 
+from contextlib import asynccontextmanager
 import logging
 import os
 
@@ -16,7 +17,13 @@ from fastapi import FastAPI
 # pyrefly: ignore [missing-import]
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.presentation.api_v1.tasks import router as tasks_router
+from app.config import get_settings
+from app.infrastructure.database.supabase_client import SupabaseClient
+from app.infrastructure.queue.task_queue import task_queue
+from app.presentation.api_v1.digest import router as digest_router
+from app.presentation.api_v1.kpi import router as kpi_router
+from app.presentation.api_v1.tasks import plan_generator_use_case, router as tasks_router
+from app.presentation.api_v1.webhooks.github import router as github_router
 from app.presentation.api_v1.webhooks.sentry import router as sentry_router
 
 # Initialize Logging
@@ -27,23 +34,49 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-sentry_sdk.init(
-    dsn="https://c69f262da61e3b6f3aa67ed11e74fb4c@o4512059961442304.ingest.us.sentry.io/4512059977498624",
-    send_default_pii=True,
-    traces_sample_rate=1.0,
-    debug=False,
-)
+settings = get_settings()
+
+if settings.sentry_dsn:
+    sentry_sdk.init(
+        dsn=settings.sentry_dsn,
+        send_default_pii=False,
+        traces_sample_rate=0.2,
+        debug=False,
+    )
+    logger.info("Sentry monitoring initialized with PII sanitization enabled.")
+else:
+    logger.info("Sentry DSN not configured; error monitoring running in local/disabled mode.")
+
+async def _process_queued_task(task_id: str) -> None:
+    """Process a queued task via PlanGeneratorUseCase (Detective & PM first)."""
+    cfg = get_settings()
+    db = SupabaseClient(url=cfg.supabase_url, key=cfg.supabase_service_role_key)
+    await plan_generator_use_case.execute(
+        task_id=task_id,
+        db=db,
+        settings=cfg,
+        language="id",
+    )
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    """Register background TaskQueue processor on startup."""
+    task_queue.set_processor(_process_queued_task)
+    yield
+
 
 # FastAPI Application
 app = FastAPI(
-    title="Autonomous AI Dev Engine",
-    description="Sprint 3 Autonomous Platform with Human-in-the-Loop",
-    version="0.2.0",
+    title="Virtual Dev Team Engine",
+    description="Virtual Dev Team: AI mengusulkan, manusia memutuskan.",
+    version="1.0.0",
+    lifespan=lifespan,
 )
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=settings.cors_allowed_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -52,6 +85,9 @@ app.add_middleware(
 # API Routes
 app.include_router(tasks_router)
 app.include_router(sentry_router)
+app.include_router(github_router)
+app.include_router(digest_router)
+app.include_router(kpi_router)
 
 
 

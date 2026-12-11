@@ -17,12 +17,18 @@ interface TaskModalProps {
   defaultRepo?: string;
 }
 
+const AVAILABLE_REPOSITORIES = [
+  { id: 'NamiraAulia/gopos-app', label: 'gopos-app', desc: 'GoPOS Kasir POS' },
+  { id: 'NamiraAulia/Virtual-dev-team', label: 'Virtual-dev-team', desc: 'Mesin DevConsole AI' },
+  { id: 'NamiraAulia/architecture-frontend-benchmark', label: 'architecture-frontend-benchmark', desc: 'Frontend Benchmark' },
+];
+
 export const TaskModal: React.FC<TaskModalProps> = ({
   isOpen,
   onClose,
   onSubmit,
   isLoading,
-  defaultRepo = 'NamiraAulia/Virtual-dev-team',
+  defaultRepo = 'NamiraAulia/gopos-app',
 }) => {
   const { t } = useLanguage();
   const [title, setTitle] = useState('');
@@ -43,7 +49,12 @@ export const TaskModal: React.FC<TaskModalProps> = ({
       setError(t.taskModal.errDescRequired);
       return;
     }
-    if (!repo.trim() || !repo.includes('/')) {
+
+    // Clean and normalize repo (e.g., handles pasting full https://github.com/owner/repo)
+    let cleanRepo = repo.trim();
+    cleanRepo = cleanRepo.replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/i, '').trim();
+
+    if (!cleanRepo || !cleanRepo.includes('/')) {
       setError(t.taskModal.errRepoRequired);
       return;
     }
@@ -53,7 +64,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
       {
         title: title.trim(),
         description: description.trim(),
-        repo_full_name: repo.trim(),
+        repo_full_name: cleanRepo,
       },
       autoRun
     );
@@ -98,7 +109,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
             </div>
           )}
 
-          {/* Repo Input */}
+          {/* Repo Input with Quick Selectors */}
           <div className="space-y-1.5">
             <label className="text-xs font-bold text-slate-700 flex items-center justify-between">
               <span className="flex items-center gap-1.5">
@@ -106,14 +117,39 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                 {t.taskModal.repoLabel}
               </span>
               <span className="text-[10px] font-normal text-slate-400 font-mono">
-                {t.taskModal.repoHint}
+                Pilih atau ketik URL
               </span>
             </label>
+
+            {/* Quick Repository Selector Pills */}
+            <div className="flex flex-wrap gap-1.5 pb-1">
+              {AVAILABLE_REPOSITORIES.map((r) => {
+                const isSelected =
+                  repo.toLowerCase() === r.id.toLowerCase() ||
+                  repo.toLowerCase().includes(r.id.toLowerCase());
+                return (
+                  <button
+                    key={r.id}
+                    type="button"
+                    onClick={() => setRepo(r.id)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-mono transition-all border text-left cursor-pointer ${
+                      isSelected
+                        ? 'bg-indigo-50 border-indigo-400 text-indigo-700 font-semibold ring-1 ring-indigo-400/30'
+                        : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50 hover:border-slate-300'
+                    }`}
+                    title={r.desc}
+                  >
+                    <span>{r.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
             <input
               type="text"
               value={repo}
               onChange={(e) => setRepo(e.target.value)}
-              placeholder={t.taskModal.repoPlaceholder}
+              placeholder="owner/repo atau URL https://github.com/..."
               className="w-full text-xs font-mono px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
             />
           </div>
