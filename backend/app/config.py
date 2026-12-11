@@ -87,6 +87,10 @@ class Settings(BaseSettings):
         default=None,
         validation_alias=AliasChoices("cron_secret"),
     )
+    read_only_mode: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("read_only_mode", "mode_intip"),
+    )
     cors_allowed_origins: list[str] = Field(
         default_factory=lambda: [
             "http://localhost:3000",

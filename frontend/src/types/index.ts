@@ -1,4 +1,5 @@
 export type TaskStatus =
+  | 'proposed'
   | 'pending'
   | 'exploring'
   | 'plan_ready'
@@ -37,6 +38,9 @@ export interface Task {
   title: string;
   description: string;
   repo_full_name: string;
+  project_id?: string | null;
+  source?: string;
+  fingerprint?: string | null;
   status: TaskStatus;
   pr_number?: number | string | null;
   pr_url?: string | null;
@@ -90,6 +94,50 @@ export interface TaskCreateInput {
   title: string;
   description: string;
   repo_full_name: string;
+  project_id?: string;
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  repo_full_name: string;
+  default_branch: string;
+  last_scanned_commit_sha?: string | null;
+  daily_token_limit: number;
+  tokens_used_today: number;
+  max_proposed_tasks: number;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProjectCreateInput {
+  name: string;
+  repo_full_name: string;
+  default_branch?: string;
+  last_scanned_commit_sha?: string;
+  daily_token_limit?: number;
+}
+
+export interface ScanResult {
+  project_id: string;
+  status: string;
+  head_commit_sha?: string | null;
+  files_scanned: number;
+  static_signals_found: number;
+  tasks_proposed: number;
+  tokens_used: number;
+  proposed_task_ids: string[];
+  message: string;
+}
+
+export interface AgentStateRecord {
+  project_id: string;
+  role: string;
+  status: string;
+  current_task_id?: string | null;
+  message?: string | null;
+  updated_at: string;
 }
 
 export interface ApproveResponse {

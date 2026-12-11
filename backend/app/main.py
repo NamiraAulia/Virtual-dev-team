@@ -22,6 +22,7 @@ from app.infrastructure.database.supabase_client import SupabaseClient
 from app.infrastructure.queue.task_queue import task_queue
 from app.presentation.api_v1.digest import router as digest_router
 from app.presentation.api_v1.kpi import router as kpi_router
+from app.presentation.api_v1.projects import router as projects_router
 from app.presentation.api_v1.tasks import plan_generator_use_case, router as tasks_router
 from app.presentation.api_v1.webhooks.github import router as github_router
 from app.presentation.api_v1.webhooks.sentry import router as sentry_router
@@ -83,6 +84,7 @@ app.add_middleware(
 )
 
 # API Routes
+app.include_router(projects_router)
 app.include_router(tasks_router)
 app.include_router(sentry_router)
 app.include_router(github_router)

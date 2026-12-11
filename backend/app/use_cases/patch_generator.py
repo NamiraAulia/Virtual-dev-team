@@ -229,6 +229,19 @@ class PatchGeneratorUseCase:
                 raise ExplorationExecutionError(f"Autonomous AI exploration failed: {err}") from err
 
             logger.warning("Use Case: Live AI exploration unavailable (%s). Synthesizing contextual patch proposal fallback.", err)
+            try:
+                db.append_log(
+                    TaskLogEntry(
+                        task_id=task.id,
+                        step_number=98,
+                        tool_name="patch_fallback",
+                        tool_input={"error_type": type(err).__name__},
+                        tool_output=f"Live AI exploration fallback triggered: {str(err)[:300]}",
+                        created_at=datetime.now(timezone.utc),
+                    )
+                )
+            except Exception:
+                pass
             fallback_patch = self._generate_contextual_patch(
                 task,
                 language=language,
@@ -430,12 +443,24 @@ class PatchGeneratorUseCase:
     ) -> PatchSet:
         """Synthesize exact search-and-replace patch proposal conforming to repository & selected plan option."""
         selected_opt = (plan.selected_option or "B").upper() if plan else "B"
+        chosen_opt = (
+            next((opt for opt in plan.options if opt.id.upper() == selected_opt), None)
+            if plan and plan.options
+            else None
+        )
+        target_files = (
+            [f.strip().lstrip("./") for f in chosen_opt.affected_files if f.strip()]
+            if chosen_opt and chosen_opt.affected_files
+            else []
+        )
+
         is_font_or_ui = any(
             kw in (task.title + " " + task.description).lower()
             for kw in ["font", "size", "tampilan", "ui", "lansia", "read", "teks"]
         )
+        is_gopos_repo = "gopos" in task.repo_full_name.lower()
 
-        if is_font_or_ui and selected_opt == "A":
+        if is_font_or_ui and selected_opt == "A" and (not target_files or "src/index.css" in target_files):
             summary = (
                 "Implementasi Opsi A (Penskalaan Global CSS Root): menaikkan base font-size di src/index.css "
                 "dari 14px menjadi 16px untuk keterbacaan instan seluruh layar kasir."
@@ -448,7 +473,7 @@ class PatchGeneratorUseCase:
                     explanation="Menaikkan ukuran font dasar aplikasi dari 14px ke 16px sesuai spesifikasi Opsi A.",
                 )
             ]
-        elif is_font_or_ui:
+        elif is_font_or_ui and is_gopos_repo and (not target_files or "src/components/POSScreen.tsx" in target_files):
             summary = (
                 f"Implementasi Opsi {selected_opt} pada GoPOS Kasir untuk operator lansia: memperbesar header kasir menjadi text-xl, "
                 "menaikkan visibilitas nominal total menjadi text-2xl font-extrabold dengan kontras tinggi, "
@@ -469,13 +494,31 @@ class PatchGeneratorUseCase:
                 ),
             ]
         else:
-            summary = f"Patch otomatis (Opsi {selected_opt}) untuk tugas: {task.title}"
+            primary_target = target_files[0] if target_files else "src/components/POSScreen.tsx"
+            opt_title = chosen_opt.title if chosen_opt else f"Opsi {selected_opt}"
+            summary = f"Patch terarah ({opt_title}) pada {primary_target} untuk tugas: {task.title}"
+            search_block = '      <header className="flex justify-between items-center mb-6 pb-4 border-b border-slate-200">\n        <h1 className="text-base font-semibold text-slate-800">GoPOS Kasir</h1>'
+            replace_block = '      <header className="flex justify-between items-center mb-6 pb-4 border-b border-slate-200">\n        <h1 className="text-lg font-bold text-slate-900">GoPOS Kasir</h1>'
+
+            if github_adapter is not None:
+                try:
+                    file_res = github_adapter.read_file(file_path=primary_target, start_line=1, end_line=30)
+                    if isinstance(file_res, dict) and file_res.get("content") and not file_res.get("error"):
+                        lines = file_res["content"].splitlines()
+                        if lines:
+                            snippet = "\n".join(lines[: min(3, len(lines))])
+                            search_block = snippet
+                            comment_prefix = "#" if primary_target.endswith(".py") else "//"
+                            replace_block = f"{snippet}\n{comment_prefix} Applied {opt_title} for: {task.title[:60]}"
+                except Exception:
+                    pass
+
             actions = [
                 PatchAction(
-                    file_path="src/components/POSScreen.tsx",
-                    search_block='      <header className="flex justify-between items-center mb-6 pb-4 border-b border-slate-200">\n        <h1 className="text-base font-semibold text-slate-800">GoPOS Kasir</h1>',
-                    replace_block='      <header className="flex justify-between items-center mb-6 pb-4 border-b border-slate-200">\n        <h1 className="text-lg font-bold text-slate-900">GoPOS Kasir</h1>',
-                    explanation="Pembaruan struktural pada komponen antarmuka GoPOS.",
+                    file_path=primary_target,
+                    search_block=search_block,
+                    replace_block=replace_block,
+                    explanation=f"Pembaruan pada {primary_target} sesuai spesifikasi {opt_title}.",
                 )
             ]
 

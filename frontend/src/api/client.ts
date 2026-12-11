@@ -9,6 +9,10 @@ import type {
   MorningDigest,
   KPISummaryResponse,
   EpisodicMemoryRecord,
+  Project,
+  ProjectCreateInput,
+  ScanResult,
+  AgentStateRecord,
 } from "../types";
 
 export const API_BASE_URL =
@@ -26,9 +30,64 @@ export const apiClient = axios.create({
 });
 
 export const api = {
-  // Fetch all tasks
-  getTasks: async (): Promise<Task[]> => {
-    const response = await apiClient.get<Task[]>("/tasks");
+  // Fetch tasks (optionally scoped by project_id)
+  getTasks: async (projectId?: string | null): Promise<Task[]> => {
+    const query = projectId
+      ? `?project_id=${encodeURIComponent(projectId)}`
+      : "";
+    const response = await apiClient.get<Task[]>(`/tasks${query}`);
+    return response.data;
+  },
+
+  // Multi-Project Workspace API
+  getProjects: async (): Promise<Project[]> => {
+    const response = await apiClient.get<Project[]>("/projects");
+    return response.data;
+  },
+
+  createProject: async (payload: ProjectCreateInput): Promise<Project> => {
+    const response = await apiClient.post<Project>("/projects", payload);
+    return response.data;
+  },
+
+  scanProject: async (
+    projectId: string,
+    language: string = "id",
+  ): Promise<ScanResult> => {
+    const response = await apiClient.post<ScanResult>(
+      `/projects/${projectId}/scan`,
+      { max_files: 10, language },
+    );
+    return response.data;
+  },
+
+  getProjectAgentStates: async (
+    projectId: string,
+  ): Promise<AgentStateRecord[]> => {
+    const response = await apiClient.get<AgentStateRecord[]>(
+      `/projects/${projectId}/agent-states`,
+    );
+    return response.data;
+  },
+
+  // Human-in-the-loop gate for scanner-proposed tasks
+  approveProposedTask: async (taskId: string): Promise<Task> => {
+    const response = await apiClient.post<Task>(
+      `/tasks/${taskId}/approve-proposed`,
+    );
+    return response.data;
+  },
+
+  rejectProposedTask: async (
+    taskId: string,
+    reason?: string,
+  ): Promise<Task> => {
+    const response = await apiClient.post<Task>(
+      `/tasks/${taskId}/reject-proposed`,
+      {
+        reason,
+      },
+    );
     return response.data;
   },
 
@@ -56,6 +115,17 @@ export const api = {
       {
         timeout: 180000,
       },
+    );
+    return response.data;
+  },
+
+  // Approve patch & open Draft Pull Request on ai-fix/* branch
+  approveTask: async (
+    taskId: string,
+    language: string = "id",
+  ): Promise<{ task: Task; pr_url: string }> => {
+    const response = await apiClient.post<{ task: Task; pr_url: string }>(
+      `/tasks/${taskId}/approve?language=${encodeURIComponent(language)}`,
     );
     return response.data;
   },
@@ -136,9 +206,11 @@ export const api = {
   generatePlan: async (
     taskId: string,
     language: string = "id",
+    model?: string,
   ): Promise<StandardPlan> => {
+    const modelParam = model ? `&model=${encodeURIComponent(model)}` : "";
     const response = await apiClient.post<StandardPlan>(
-      `/tasks/${taskId}/plan/generate?language=${encodeURIComponent(language)}`,
+      `/tasks/${taskId}/plan/generate?language=${encodeURIComponent(language)}${modelParam}`,
     );
     return response.data;
   },

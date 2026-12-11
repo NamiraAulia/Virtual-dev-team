@@ -7,6 +7,8 @@ import {
   AlertCircle,
   Plus,
   FileText,
+  Sparkles,
+  FolderGit2,
 } from 'lucide-react';
 import type { Task, TaskStatus } from '../types';
 import { useLanguage } from '../context/LanguageContext';
@@ -23,6 +25,12 @@ const statusConfig: Record<
   TaskStatus,
   { bg: string; text: string; border: string; icon: React.ReactNode }
 > = {
+  proposed: {
+    bg: 'bg-amber-50',
+    text: 'text-amber-700',
+    border: 'border-amber-200',
+    icon: <Sparkles className="w-3 h-3 text-amber-600" />,
+  },
   pending: {
     bg: 'bg-slate-100',
     text: 'text-slate-700',
@@ -81,6 +89,13 @@ export const TaskList: React.FC<TaskListProps> = ({
   isLoading,
 }) => {
   const { t, format } = useLanguage();
+  const [filterMode, setFilterMode] = React.useState<'all' | 'proposed'>('all');
+
+  const proposedCount = tasks.filter((item) => item.status === 'proposed').length;
+  const visibleTasks =
+    filterMode === 'proposed'
+      ? tasks.filter((item) => item.status === 'proposed')
+      : tasks;
 
   return (
     <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs">
@@ -88,15 +103,41 @@ export const TaskList: React.FC<TaskListProps> = ({
       <div className="p-3.5 border-b border-slate-200 flex items-center justify-between bg-slate-50/70">
         <div className="flex items-center gap-2">
           <h2 className="text-xs font-bold text-slate-800 uppercase tracking-wider font-mono">
-            {format(t.taskList.queueTitle, { count: tasks.length })}
+            {format(t.taskList.queueTitle, { count: visibleTasks.length })}
           </h2>
         </div>
         <button
           onClick={onNewTaskClick}
-          className="p-1 rounded hover:bg-slate-200/70 text-slate-600 hover:text-slate-900 transition-colors cursor-pointer"
+          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold bg-indigo-600 text-white hover:bg-indigo-700 transition-colors shadow-xs cursor-pointer"
           title={t.taskList.createTaskTooltip}
         >
-          <Plus className="w-4 h-4" />
+          <Plus className="w-3.5 h-3.5" />
+          <span>{t.header.newTaskButton.replace('+ ', '')}</span>
+        </button>
+      </div>
+
+      {/* Filter Tabs: All vs AI Proposed */}
+      <div className="px-3 py-2 border-b border-slate-100 bg-slate-50/40 flex items-center gap-1.5">
+        <button
+          onClick={() => setFilterMode('all')}
+          className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+            filterMode === 'all'
+              ? 'bg-slate-800 text-white'
+              : 'text-slate-600 hover:bg-slate-200/70'
+          }`}
+        >
+          {format(t.taskList.allFilter, { count: tasks.length })}
+        </button>
+        <button
+          onClick={() => setFilterMode('proposed')}
+          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+            filterMode === 'proposed'
+              ? 'bg-amber-600 text-white'
+              : 'text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200'
+          }`}
+        >
+          <Sparkles className="w-3 h-3" />
+          <span>{format(t.taskList.proposedFilter, { count: proposedCount })}</span>
         </button>
       </div>
 
@@ -106,12 +147,12 @@ export const TaskList: React.FC<TaskListProps> = ({
           <div className="p-6 text-center text-xs text-slate-400 font-mono">
             {t.taskList.loading}
           </div>
-        ) : tasks.length === 0 ? (
+        ) : visibleTasks.length === 0 ? (
           <div className="p-6 text-center text-xs text-slate-400 font-mono">
             {t.taskList.empty}
           </div>
         ) : (
-          tasks.map((task) => {
+          visibleTasks.map((task) => {
             const isSelected = task.id === selectedTaskId;
             const config = statusConfig[task.status] || statusConfig.pending;
             const label = t.taskList.statuses[task.status] || task.status;
@@ -151,11 +192,12 @@ export const TaskList: React.FC<TaskListProps> = ({
                   </span>
                 </div>
 
-                <div className="flex items-center justify-between mt-1.5 text-[10px] font-mono text-slate-500">
-                  <span className="truncate max-w-[150px]">
-                    {task.repo_full_name.split('/')[1] || task.repo_full_name}
+                <div className="flex items-center justify-between mt-2 gap-2 text-[10px] font-mono text-slate-500">
+                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-700 truncate max-w-[180px]" title={task.repo_full_name}>
+                    <FolderGit2 className="w-3 h-3 text-indigo-500 shrink-0" />
+                    <span className="truncate">{task.repo_full_name}</span>
                   </span>
-                  <span>{new Date(task.created_at).toLocaleTimeString()}</span>
+                  <span className="shrink-0">{new Date(task.created_at).toLocaleTimeString()}</span>
                 </div>
               </div>
             );

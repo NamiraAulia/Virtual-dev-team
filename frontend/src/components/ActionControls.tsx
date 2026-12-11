@@ -8,6 +8,8 @@ import {
   ShieldCheck,
   ExternalLink,
   Lock,
+  FolderGit2,
+  GitPullRequest,
 } from 'lucide-react';
 import type { Task, PatchRecord } from '../types';
 import { useLanguage } from '../context/LanguageContext';
@@ -20,21 +22,29 @@ interface ActionControlsProps {
   onApprove: (comment?: string) => void;
   onReject: (reason?: string) => void;
   onReset?: () => void;
+  onApproveProposed?: () => void;
+  onRejectProposed?: (reason?: string) => void;
   isRunLoading: boolean;
   isApproveLoading: boolean;
   isRejectLoading: boolean;
   isResetLoading?: boolean;
+  isProposedActionLoading?: boolean;
 }
 
 export const ActionControls: React.FC<ActionControlsProps> = ({
   task,
   patches,
   onRun,
+  onApprove,
   onReject,
   onReset,
+  onApproveProposed,
+  onRejectProposed,
   isRunLoading,
+  isApproveLoading,
   isRejectLoading,
   isResetLoading = false,
+  isProposedActionLoading = false,
 }) => {
   const { t, format } = useLanguage();
   const [isDownloadingPatch, setIsDownloadingPatch] = useState(false);
@@ -44,6 +54,15 @@ export const ActionControls: React.FC<ActionControlsProps> = ({
 
   if (!task) return null;
 
+  const isAnyActionLoading =
+    isRunLoading ||
+    isApproveLoading ||
+    isRejectLoading ||
+    isResetLoading ||
+    isProposedActionLoading ||
+    isDownloadingPatch;
+
+  const isProposed = task.status === 'proposed';
   const isExploring = task.status === 'exploring';
   const isPrDeployed = task.status === 'pr_created';
   const isPlanReady = task.status === 'plan_ready';
@@ -89,6 +108,8 @@ export const ActionControls: React.FC<ActionControlsProps> = ({
             <p className="text-xs text-slate-500 font-sans mt-0.5">
               {isPrDeployed
                 ? t.actionControls.descApproved
+                : isProposed
+                ? t.actionControls.descProposed
                 : isRejected
                 ? t.actionControls.descRejected
                 : isReady || hasPatches
@@ -98,10 +119,18 @@ export const ActionControls: React.FC<ActionControlsProps> = ({
           </div>
         </div>
 
-        <div>
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-mono font-semibold bg-slate-100 text-slate-700 border border-slate-200">
+            <FolderGit2 className="w-3.5 h-3.5 text-indigo-600" />
+            <span>{task.repo_full_name}</span>
+          </span>
           {isPrDeployed ? (
             <span className="px-2.5 py-1 rounded-md text-xs font-mono font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
               {t.actionControls.statusPrDeployed}
+            </span>
+          ) : isProposed ? (
+            <span className="px-2.5 py-1 rounded-md text-xs font-mono font-bold bg-amber-50 text-amber-800 border border-amber-200">
+              {t.actionControls.proposedBadge}
             </span>
           ) : isRejected ? (
             <span className="px-2.5 py-1 rounded-md text-xs font-mono font-bold bg-rose-50 text-rose-800 border border-rose-200">
@@ -150,9 +179,77 @@ export const ActionControls: React.FC<ActionControlsProps> = ({
         })}
       </div>
 
+      {/* Global Action Loading Banner */}
+      {isAnyActionLoading && (
+        <div className="px-3.5 py-2.5 rounded-lg bg-indigo-50 border border-indigo-200 flex items-center gap-2 text-xs font-mono text-indigo-800">
+          <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-600 shrink-0" />
+          <span>
+            {isProposedActionLoading
+              ? 'Memproses persetujuan / penolakan usulan...'
+              : isApproveLoading
+              ? t.actionControls.creatingDraftPrBtn
+              : isRunLoading
+              ? t.actionControls.launchingBtn
+              : isDownloadingPatch
+              ? t.actionControls.downloadingPatchBtn
+              : 'Sedang memproses aksi...'}
+          </span>
+        </div>
+      )}
+
       {/* Main Actions Row */}
       <div className="pt-1">
-        {isPlanReady && !hasPatches ? (
+        {isProposed ? (
+          <div className="p-4 rounded-xl bg-amber-50/70 border border-amber-200 space-y-3">
+            <p className="text-xs text-amber-900 font-medium">
+              {t.actionControls.descProposed}
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                onClick={() => onApproveProposed?.()}
+                disabled={isProposedActionLoading}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs cursor-pointer disabled:opacity-50"
+              >
+                {isProposedActionLoading ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Check className="w-3.5 h-3.5" />
+                )}
+                <span>{t.actionControls.approveProposedBtn}</span>
+              </button>
+              <button
+                onClick={() => setShowRejectInput((prev) => !prev)}
+                disabled={isProposedActionLoading}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white border border-rose-200 text-rose-700 hover:bg-rose-50 text-xs font-semibold cursor-pointer disabled:opacity-50"
+              >
+                <XCircle className="w-3.5 h-3.5" />
+                <span>{t.actionControls.rejectProposedBtn}</span>
+              </button>
+            </div>
+            {showRejectInput && (
+              <div className="flex items-center gap-2 pt-1">
+                <input
+                  type="text"
+                  value={rejectReason}
+                  onChange={(e) => setRejectReason(e.target.value)}
+                  placeholder={t.actionControls.rejectReasonPlaceholder}
+                  className="flex-1 px-3 py-1.5 text-xs border border-amber-300 rounded-lg bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-amber-400"
+                />
+                <button
+                  onClick={() => {
+                    onRejectProposed?.(rejectReason || undefined);
+                    setShowRejectInput(false);
+                    setRejectReason('');
+                  }}
+                  disabled={isProposedActionLoading}
+                  className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                >
+                  {t.actionControls.confirmRejection}
+                </button>
+              </div>
+            )}
+          </div>
+        ) : isPlanReady && !hasPatches ? (
           <div className="w-full p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-medium flex items-center gap-2.5">
             <ShieldCheck className="w-4 h-4 text-amber-600 shrink-0" />
             <span>{t.actionControls.waitingOwnerDecision}</span>
@@ -258,12 +355,31 @@ export const ActionControls: React.FC<ActionControlsProps> = ({
           </div>
         ) : (
           <div className="space-y-3">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {/* Primary Read-Only Export Action Button */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              {/* Primary Action: Create Draft PR on ai-fix/* branch */}
+              <button
+                onClick={() => onApprove()}
+                disabled={isApproveLoading || isDownloadingPatch || isRejectLoading || !hasPatches}
+                className="flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white font-bold py-3 px-4 rounded-xl text-xs sm:text-sm transition-all shadow-xs cursor-pointer disabled:opacity-50"
+              >
+                {isApproveLoading ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>{t.actionControls.creatingDraftPrBtn}</span>
+                  </>
+                ) : (
+                  <>
+                    <GitPullRequest className="w-4 h-4" />
+                    <span>{t.actionControls.createDraftPrBtn}</span>
+                  </>
+                )}
+              </button>
+
+              {/* Secondary Action: Download unified .patch */}
               <button
                 onClick={handleDownloadPatch}
-                disabled={isDownloadingPatch || isRejectLoading || !hasPatches}
-                className="flex items-center justify-center gap-2 bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white font-bold py-3 px-4 rounded-xl text-xs sm:text-sm transition-all shadow-xs cursor-pointer disabled:opacity-50"
+                disabled={isDownloadingPatch || isApproveLoading || isRejectLoading || !hasPatches}
+                className="flex items-center justify-center gap-2 bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 font-semibold py-3 px-4 rounded-xl text-xs sm:text-sm transition-all shadow-xs cursor-pointer disabled:opacity-50"
               >
                 {isDownloadingPatch ? (
                   <>

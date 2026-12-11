@@ -27,6 +27,7 @@ from supabase import Client, create_client
 from app.domain.episodic_memory import EpisodicMemoryCreate, EpisodicMemoryRecord
 from app.domain.patch import PatchAction, PatchRecord
 from app.domain.plan import StandardPlan
+from app.domain.project import AgentStateRecord, ProjectCreate, ProjectRecord, ProjectUpdate
 from app.domain.task import TaskCreate, TaskRecord, TaskStatus
 from app.domain.task_log import TaskLogEntry
 
@@ -45,6 +46,8 @@ class SupabaseClient:
     """Wrapper for Supabase database operations with resilient file-backed local storage fallback."""
 
     # Shared storage across client instances
+    _mem_projects: dict[str, ProjectRecord] = {}
+    _mem_agent_states: dict[str, dict[str, AgentStateRecord]] = {}
     _mem_tasks: dict[str, TaskRecord] = {}
     _mem_patches: dict[str, list[PatchRecord]] = {}
     _mem_logs: dict[str, list[TaskLogEntry]] = {}
@@ -70,6 +73,11 @@ class SupabaseClient:
         """Save in-memory state to local JSON file for persistence across server restarts and page refreshes."""
         try:
             payload = {
+                "projects": {k: v.model_dump(mode="json") for k, v in cls._mem_projects.items()},
+                "agent_states": {
+                    pid: {role: state.model_dump(mode="json") for role, state in roles.items()}
+                    for pid, roles in cls._mem_agent_states.items()
+                },
                 "tasks": {k: v.model_dump(mode="json") for k, v in cls._mem_tasks.items()},
                 "patches": {
                     k: [p.model_dump(mode="json") for p in v] for k, v in cls._mem_patches.items()
@@ -93,6 +101,14 @@ class SupabaseClient:
                 with open(_DB_FILE_PATH, "r", encoding="utf-8") as f:
                     data = json.load(f)
 
+                for k, v in data.get("projects", {}).items():
+                    cls._mem_projects[k] = ProjectRecord(**v)
+
+                for pid, roles in data.get("agent_states", {}).items():
+                    cls._mem_agent_states[pid] = {
+                        role: AgentStateRecord(**state) for role, state in roles.items()
+                    }
+
                 for k, v in data.get("tasks", {}).items():
                     cls._mem_tasks[k] = TaskRecord(**v)
 
@@ -114,13 +130,25 @@ class SupabaseClient:
             except Exception as e:
                 logger.warning("Failed to read local_db.json (%s), creating fresh seed.", e)
 
-        # If no tasks exist, seed with initial Accessibility Task for gopos-app
+        # If no tasks exist, seed with initial Accessibility Task & default project for gopos-app
+        default_project_id = "proj-gopos-app"
+        if default_project_id not in cls._mem_projects:
+            cls._mem_projects[default_project_id] = ProjectRecord(
+                id=default_project_id,
+                name="gopos-app",
+                repo_full_name="NamiraAulia/gopos-app",
+                default_branch="main",
+                created_at=datetime.now(timezone.utc),
+                updated_at=datetime.now(timezone.utc),
+            )
         default_id = "0610a823-c604-4e7f-bfaa-635a84fd32a8"
         seed_task = TaskRecord(
             id=default_id,
             title="Peningkatan Aksesibilitas: Perbesar ukuran font UI untuk pengguna lanjut usia",
             description="Pengguna lansia kesulitan membaca teks label, nama barang, dan nominal harga di gopos-app. Perbesar ukuran font utama serta beri penekanan pada nominal total transaksi agar mudah terbaca tanpa merusak kerapian tata letak.",
             repo_full_name="NamiraAulia/gopos-app",
+            project_id=default_project_id,
+            source="manual",
             status=TaskStatus.PLAN_READY,
             created_at=datetime.now(timezone.utc),
             updated_at=datetime.now(timezone.utc),
@@ -191,16 +219,158 @@ class SupabaseClient:
 
         return None
 
+    # ── Projects & Agent States (Multi-Project Isolation) ─────────────────────
+
+    def create_project(self, project: ProjectCreate) -> ProjectRecord:
+        """Register a new isolated project workspace."""
+        now = datetime.now(timezone.utc)
+        project_id = str(uuid.uuid4())
+        record = ProjectRecord(
+            id=project_id,
+            name=project.name,
+            repo_full_name=project.repo_full_name,
+            default_branch=project.default_branch,
+            last_scanned_commit_sha=project.last_scanned_commit_sha,
+            daily_token_limit=project.daily_token_limit,
+            tokens_used_today=0,
+            max_proposed_tasks=project.max_proposed_tasks,
+            discord_webhook_url=project.discord_webhook_url,
+            is_active=project.is_active,
+            created_at=now,
+            updated_at=now,
+        )
+        if self._client and not SupabaseClient._offline_mode:
+            try:
+                res = self._client.table("projects").insert(record.model_dump(mode="json")).execute()
+                if res.data and len(res.data) > 0:
+                    record = ProjectRecord(**cast(dict[str, Any], res.data[0]))
+            except Exception as e:
+                logger.warning("Supabase create_project failed, using local memory: %s", e)
+
+        self._mem_projects[record.id] = record
+        SupabaseClient._persist_to_file()
+        return record
+
+    def get_project(self, project_id: str) -> ProjectRecord | None:
+        """Fetch a project by ID."""
+        if self._client and not SupabaseClient._offline_mode:
+            try:
+                res = self._client.table("projects").select("*").eq("id", project_id).execute()
+                if res.data and len(res.data) > 0:
+                    rec = ProjectRecord(**cast(dict[str, Any], res.data[0]))
+                    self._mem_projects[rec.id] = rec
+                    return rec
+            except Exception as e:
+                logger.warning("Supabase get_project failed, using local memory: %s", e)
+        return self._mem_projects.get(project_id)
+
+    def get_project_by_repo(self, repo_full_name: str) -> ProjectRecord | None:
+        """Find an active project matching repo_full_name."""
+        for proj in self.list_projects():
+            if proj.repo_full_name.lower() == repo_full_name.lower():
+                return proj
+        return None
+
+    def list_projects(self) -> list[ProjectRecord]:
+        """List all registered projects ordered by creation date."""
+        if self._client and not SupabaseClient._offline_mode:
+            try:
+                res = self._client.table("projects").select("*").order("created_at", desc=False).execute()
+                records = [ProjectRecord(**cast(dict[str, Any], row)) for row in (res.data or [])]
+                for r in records:
+                    self._mem_projects[r.id] = r
+                return records
+            except Exception as e:
+                logger.warning("Supabase list_projects failed, using local memory: %s", e)
+        return sorted(self._mem_projects.values(), key=lambda p: p.created_at)
+
+    def update_project(self, project_id: str, patch: ProjectUpdate) -> ProjectRecord | None:
+        """Update project settings, checkpoint SHA, or token usage."""
+        existing = self.get_project(project_id)
+        if not existing:
+            return None
+
+        updates = patch.model_dump(exclude_unset=True)
+        updates["updated_at"] = datetime.now(timezone.utc)
+        updated = existing.model_copy(update=updates)
+
+        if self._client and not SupabaseClient._offline_mode:
+            try:
+                db_updates = updated.model_dump(mode="json")
+                self._client.table("projects").update(db_updates).eq("id", project_id).execute()
+            except Exception as e:
+                logger.warning("Supabase update_project failed, using local memory: %s", e)
+
+        self._mem_projects[project_id] = updated
+        SupabaseClient._persist_to_file()
+        return updated
+
+    def upsert_agent_state(
+        self,
+        project_id: str,
+        role: str,
+        status: str,
+        current_task_id: Optional[str] = None,
+        message: Optional[str] = None,
+    ) -> AgentStateRecord:
+        """Persist realtime desk state for an agent role inside a project."""
+        record = AgentStateRecord(
+            project_id=project_id,
+            role=role,
+            status=status,
+            current_task_id=current_task_id,
+            message=message,
+            updated_at=datetime.now(timezone.utc),
+        )
+        if self._client and not SupabaseClient._offline_mode:
+            try:
+                self._client.table("agent_states").upsert(record.model_dump(mode="json")).execute()
+            except Exception as e:
+                logger.debug("Supabase upsert_agent_state fallback to memory: %s", e)
+
+        if project_id not in self._mem_agent_states:
+            self._mem_agent_states[project_id] = {}
+        self._mem_agent_states[project_id][role] = record
+        SupabaseClient._persist_to_file()
+        return record
+
+    def get_agent_states(self, project_id: str) -> list[AgentStateRecord]:
+        """Retrieve current desk states for all roles in a project."""
+        if self._client and not SupabaseClient._offline_mode:
+            try:
+                res = (
+                    self._client.table("agent_states")
+                    .select("*")
+                    .eq("project_id", project_id)
+                    .execute()
+                )
+                if res.data is not None:
+                    return [AgentStateRecord(**cast(dict[str, Any], row)) for row in res.data]
+            except Exception as e:
+                logger.debug("Supabase get_agent_states fallback to memory: %s", e)
+
+        return list(self._mem_agent_states.get(project_id, {}).values())
+
     def create_task(self, task: TaskCreate) -> TaskRecord:
         """Insert a new task and return the created record."""
         now = datetime.now(timezone.utc).isoformat()
+        resolved_project_id = task.project_id
+        if not resolved_project_id:
+            matched_project = self.get_project_by_repo(task.repo_full_name)
+            if matched_project:
+                resolved_project_id = matched_project.id
+        initial_status = task.initial_status or TaskStatus.PENDING
+
         if self._client and not SupabaseClient._offline_mode:
             try:
                 data = {
                     "title": task.title,
                     "description": task.description,
                     "repo_full_name": task.repo_full_name,
-                    "status": TaskStatus.PENDING.value,
+                    "project_id": resolved_project_id,
+                    "source": task.source,
+                    "fingerprint": task.fingerprint,
+                    "status": initial_status.value,
                     "created_at": now,
                     "updated_at": now,
                 }
@@ -221,7 +391,10 @@ class SupabaseClient:
             title=task.title,
             description=task.description,
             repo_full_name=task.repo_full_name,
-            status=TaskStatus.PENDING,
+            project_id=resolved_project_id,
+            source=task.source,
+            fingerprint=task.fingerprint,
+            status=initial_status,
             created_at=datetime.now(timezone.utc),
             updated_at=datetime.now(timezone.utc),
         )
@@ -248,16 +421,21 @@ class SupabaseClient:
 
         return self._mem_tasks.get(task_id)
 
-    def list_tasks(self) -> list[TaskRecord]:
-        """Fetch all tasks ordered by creation date (newest first)."""
+    def list_tasks(
+        self,
+        project_id: Optional[str] = None,
+        status: Optional[TaskStatus] = None,
+    ) -> list[TaskRecord]:
+        """Fetch tasks ordered by creation date (newest first), optionally scoped by project_id/status."""
+        records: list[TaskRecord]
         if self._client and not SupabaseClient._offline_mode:
             try:
-                result = (
-                    self._client.table("tasks")
-                    .select("*")
-                    .order("created_at", desc=True)
-                    .execute()
-                )
+                query = self._client.table("tasks").select("*")
+                if project_id:
+                    query = query.eq("project_id", project_id)
+                if status:
+                    query = query.eq("status", status.value)
+                result = query.order("created_at", desc=True).execute()
                 records = [TaskRecord(**cast(dict[str, Any], row)) for row in (result.data or [])]
                 for r in records:
                     self._mem_tasks[r.id] = r
@@ -268,8 +446,30 @@ class SupabaseClient:
 
         # Sort in-memory tasks newest first
         tasks = list(self._mem_tasks.values())
+        if project_id:
+            tasks = [t for t in tasks if t.project_id == project_id]
+        if status:
+            tasks = [t for t in tasks if t.status == status]
         tasks.sort(key=lambda t: t.created_at, reverse=True)
         return tasks
+
+    def find_active_task_by_fingerprint(
+        self,
+        project_id: str,
+        fingerprint: str,
+    ) -> TaskRecord | None:
+        """Check if an active (non-rejected, non-PR-created) task with this fingerprint exists in the project."""
+        for task in self.list_tasks(project_id=project_id):
+            if (
+                task.fingerprint == fingerprint
+                and task.status not in (TaskStatus.REJECTED, TaskStatus.PR_CREATED)
+            ):
+                return task
+        return None
+
+    def count_proposed_tasks(self, project_id: str) -> int:
+        """Count currently proposed tasks in a project (for anti-queue-bloat cap)."""
+        return len(self.list_tasks(project_id=project_id, status=TaskStatus.PROPOSED))
 
     def update_task_status(
         self,
@@ -484,9 +684,16 @@ class SupabaseClient:
 
     def save_episodic_memory(self, memory: EpisodicMemoryCreate) -> EpisodicMemoryRecord:
         """Persist a new episodic memory lesson/preference."""
+        resolved_project_id = memory.project_id
+        if not resolved_project_id and memory.repo_full_name != "*":
+            matched = self.get_project_by_repo(memory.repo_full_name)
+            if matched:
+                resolved_project_id = matched.id
+
         record = EpisodicMemoryRecord(
             id=str(uuid.uuid4()),
             repo_full_name=memory.repo_full_name,
+            project_id=resolved_project_id,
             source=memory.source,
             task_id=memory.task_id,
             lesson=memory.lesson,
@@ -504,12 +711,14 @@ class SupabaseClient:
             except Exception as e:
                 logger.warning("Supabase save_episodic_memory failed, using local memory: %s", e)
 
-        # Deduplicate identical lesson for same repo
+        # Deduplicate identical lesson for same project/repo
         for existing in SupabaseClient._mem_memories:
-            if (
-                existing.repo_full_name == record.repo_full_name
-                and existing.lesson.strip().lower() == record.lesson.strip().lower()
-            ):
+            same_scope = (
+                existing.project_id == record.project_id
+                if record.project_id
+                else existing.repo_full_name == record.repo_full_name
+            )
+            if same_scope and existing.lesson.strip().lower() == record.lesson.strip().lower():
                 return existing
 
         SupabaseClient._mem_memories.insert(0, record)
@@ -520,8 +729,10 @@ class SupabaseClient:
         self,
         repo_full_name: Optional[str] = None,
         limit: int = 20,
+        project_id: Optional[str] = None,
+        include_global: bool = True,
     ) -> list[EpisodicMemoryRecord]:
-        """List episodic memories, optionally filtered by repo (includes '*' global)."""
+        """List episodic memories, filtered by project_id (strict) or repo_full_name."""
         records: list[EpisodicMemoryRecord] = []
         if self._client and not SupabaseClient._offline_mode:
             try:
@@ -539,10 +750,11 @@ class SupabaseClient:
         else:
             records = list(self._mem_memories)
 
-        if repo_full_name:
-            records = [
-                r for r in records if r.repo_full_name in (repo_full_name, "*")
-            ]
+        if project_id:
+            records = [r for r in records if r.project_id == project_id]
+        elif repo_full_name:
+            allowed = (repo_full_name, "*") if include_global else (repo_full_name,)
+            records = [r for r in records if r.repo_full_name in allowed]
 
         records.sort(key=lambda r: r.created_at, reverse=True)
         return records[:limit]

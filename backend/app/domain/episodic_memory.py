@@ -16,6 +16,7 @@ class EpisodicMemoryCreate(BaseModel):
     """Input schema for creating an episodic memory entry."""
 
     repo_full_name: str = Field(default="*", description="Target repo ('owner/name') or '*' for global")
+    project_id: Optional[str] = Field(default=None, description="Owning project ID for strict tenant isolation")
     source: str = Field(
         default="owner_revision",
         description="Origin: owner_revision | pr_review | ci_failure | manual",

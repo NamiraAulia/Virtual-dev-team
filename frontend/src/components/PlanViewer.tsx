@@ -11,6 +11,7 @@ import {
   XCircle,
   Check,
   Activity,
+  Loader2,
 } from 'lucide-react';
 import type { StandardPlan, Task } from '../types';
 
@@ -54,6 +55,22 @@ export const PlanViewer: React.FC<PlanViewerProps> = ({
   }
 
   if (!plan) {
+    if (task.status === 'proposed') {
+      return (
+        <div className="bg-amber-50/70 border border-amber-200 rounded-xl p-5 flex items-center gap-3 shadow-xs">
+          <div className="w-10 h-10 rounded-xl bg-amber-100 border border-amber-200 text-amber-700 flex items-center justify-center shrink-0">
+            <Clock className="w-5 h-5" />
+          </div>
+          <div className="space-y-0.5">
+            <h3 className="font-bold text-amber-950 text-sm">Temuan AI Menunggu Persetujuan</h3>
+            <p className="text-xs text-amber-800">
+              Setujui temuan ini terlebih dahulu di panel <b>Gerbang Keputusan Human-in-the-Loop</b> di bawah sebelum membuat Rencana Standar 3 Opsi.
+            </p>
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div className="bg-white border border-slate-200 rounded-xl p-8 text-center space-y-4 shadow-xs">
         <div className="w-12 h-12 rounded-xl bg-slate-100 border border-slate-200 text-slate-500 flex items-center justify-center mx-auto">
@@ -309,7 +326,11 @@ export const PlanViewer: React.FC<PlanViewerProps> = ({
               disabled={isDecideLoading}
               className="inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white px-3.5 py-2 rounded-lg text-xs font-bold shadow-xs transition-all cursor-pointer disabled:opacity-50"
             >
-              <Check className="w-3.5 h-3.5" />
+              {isDecideLoading ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Check className="w-3.5 h-3.5" />
+              )}
               <span>
                 {isDecideLoading
                   ? `Menyusun Patch Opsi ${selectedOptionId}...`
@@ -335,6 +356,14 @@ export const PlanViewer: React.FC<PlanViewerProps> = ({
               <span>Tolak</span>
             </button>
           </div>
+          {isDecideLoading && (
+            <div className="mt-2 px-3 py-2 rounded-lg bg-emerald-950/60 border border-emerald-700/60 flex items-center gap-2 text-xs font-mono text-emerald-200">
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-400 shrink-0" />
+              <span>
+                Sedang memproses persetujuan Opsi {selectedOptionId} &amp; menyusun patch kode...
+              </span>
+            </div>
+          )}
         </div>
       )}
 

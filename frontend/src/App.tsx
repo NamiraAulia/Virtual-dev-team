@@ -1,39 +1,57 @@
-import { useState, useEffect, lazy, Suspense } from 'react';
+import { useState, useEffect, lazy, Suspense } from "react";
 import {
   QueryClient,
   QueryClientProvider,
   useQuery,
   useMutation,
   useQueryClient,
-} from '@tanstack/react-query';
-import {
-  GitPullRequest,
-  ExternalLink,
-  Plus,
-} from 'lucide-react';
-import axios from 'axios';
-import { api } from './api/client';
-import type { TaskCreateInput, Task, TaskLogEntry, TaskDetail, StandardPlan } from './types';
-import { Sidebar } from './components/Sidebar';
-import { Header } from './components/Header';
-import { PipelineStages } from './components/PipelineStages';
-import { LiveTurnBanner } from './components/LiveTurnBanner';
-import { RCAPanel } from './components/RCAPanel';
-import { DiffViewer } from './components/DiffViewer';
-import { ActionControls } from './components/ActionControls';
-import { TaskList } from './components/TaskList';
-import { LiveActivityFeed } from './components/LiveActivityFeed';
-import { PlanViewer } from './components/PlanViewer';
-import { TeamDiscussion } from './components/TeamDiscussion';
-import { MiniOffice2D } from './components/MiniOffice2D';
+} from "@tanstack/react-query";
+import { GitPullRequest, ExternalLink, Plus } from "lucide-react";
+import axios from "axios";
+import { api } from "./api/client";
+import type {
+  TaskCreateInput,
+  Task,
+  TaskLogEntry,
+  TaskDetail,
+  StandardPlan,
+  Project,
+  ProjectCreateInput,
+} from "./types";
+import { Sidebar } from "./components/Sidebar";
+import { Header } from "./components/Header";
+import { PipelineStages } from "./components/PipelineStages";
+import { LiveTurnBanner } from "./components/LiveTurnBanner";
+import { RCAPanel } from "./components/RCAPanel";
+import { DiffViewer } from "./components/DiffViewer";
+import { ActionControls } from "./components/ActionControls";
+import { TaskList } from "./components/TaskList";
+import { LiveActivityFeed } from "./components/LiveActivityFeed";
+import { PlanViewer } from "./components/PlanViewer";
+import { TeamDiscussion } from "./components/TeamDiscussion";
+import { MiniOffice2D } from "./components/MiniOffice2D";
 
-const TaskModal = lazy(() => import('./components/TaskModal').then((m) => ({ default: m.TaskModal })));
-const SentryModal = lazy(() => import('./components/SentryModal').then((m) => ({ default: m.SentryModal })));
-const MorningDigestModal = lazy(() => import('./components/MorningDigestModal').then((m) => ({ default: m.MorningDigestModal })));
-const KPIModal = lazy(() => import('./components/KPIModal').then((m) => ({ default: m.KPIModal })));
-const Office2DFullPage = lazy(() => import('./components/Office2DFullPage').then((m) => ({ default: m.Office2DFullPage })));
-import type { SidebarTab } from './components/Sidebar';
-import { LanguageProvider, useLanguage } from './context/LanguageContext';
+const TaskModal = lazy(() =>
+  import("./components/TaskModal").then((m) => ({ default: m.TaskModal })),
+);
+const SentryModal = lazy(() =>
+  import("./components/SentryModal").then((m) => ({ default: m.SentryModal })),
+);
+const MorningDigestModal = lazy(() =>
+  import("./components/MorningDigestModal").then((m) => ({
+    default: m.MorningDigestModal,
+  })),
+);
+const KPIModal = lazy(() =>
+  import("./components/KPIModal").then((m) => ({ default: m.KPIModal })),
+);
+const Office2DFullPage = lazy(() =>
+  import("./components/Office2DFullPage").then((m) => ({
+    default: m.Office2DFullPage,
+  })),
+);
+import type { SidebarTab } from "./components/Sidebar";
+import { LanguageProvider, useLanguage } from "./context/LanguageContext";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -47,21 +65,23 @@ const queryClient = new QueryClient({
 function DashboardContent() {
   const qc = useQueryClient();
   const { language, t } = useLanguage();
-  const [selectedTaskId, setSelectedTaskIdState] = useState<string | null>(() => {
-    try {
-      return localStorage.getItem('virtual_dev_team_selected_task') || null;
-    } catch {
-      return null;
-    }
-  });
+  const [selectedTaskId, setSelectedTaskIdState] = useState<string | null>(
+    () => {
+      try {
+        return localStorage.getItem("virtual_dev_team_selected_task") || null;
+      } catch {
+        return null;
+      }
+    },
+  );
 
   const setSelectedTaskId = (taskId: string | null) => {
     setSelectedTaskIdState(taskId);
     try {
       if (taskId) {
-        localStorage.setItem('virtual_dev_team_selected_task', taskId);
+        localStorage.setItem("virtual_dev_team_selected_task", taskId);
       } else {
-        localStorage.removeItem('virtual_dev_team_selected_task');
+        localStorage.removeItem("virtual_dev_team_selected_task");
       }
     } catch {
       // Ignore storage error
@@ -69,13 +89,13 @@ function DashboardContent() {
   };
 
   const [selectedModel, setSelectedModelState] = useState<string>(() => {
-    return localStorage.getItem('patchops_ai_model') || 'gemini-flash-latest';
+    return localStorage.getItem("patchops_ai_model") || "gemini-flash-latest";
   });
 
   const setSelectedModel = (modelId: string) => {
     setSelectedModelState(modelId);
     try {
-      localStorage.setItem('patchops_ai_model', modelId);
+      localStorage.setItem("patchops_ai_model", modelId);
     } catch {
       // Ignore localStorage write error
     }
@@ -86,16 +106,58 @@ function DashboardContent() {
   const [isMorningDigestOpen, setIsMorningDigestOpen] = useState(false);
   const [isKPIOpen, setIsKPIOpen] = useState(false);
   const [isBackendConnected, setIsBackendConnected] = useState(true);
-  const [currentTab, setCurrentTab] = useState<SidebarTab>('dashboard');
+  const [currentTab, setCurrentTab] = useState<SidebarTab>("dashboard");
+
+  const [selectedProjectId, setSelectedProjectIdState] = useState<
+    string | null
+  >(() => {
+    try {
+      return localStorage.getItem("virtual_dev_team_selected_project") || null;
+    } catch {
+      return null;
+    }
+  });
+
+  const setSelectedProjectId = (projectId: string | null) => {
+    setSelectedProjectIdState(projectId);
+    setSelectedTaskId(null);
+    try {
+      if (projectId) {
+        localStorage.setItem("virtual_dev_team_selected_project", projectId);
+      } else {
+        localStorage.removeItem("virtual_dev_team_selected_project");
+      }
+    } catch {
+      // Ignore storage error
+    }
+  };
+
+  const { data: projects = [], isSuccess: isProjectsSuccess } = useQuery<
+    Project[]
+  >({
+    queryKey: ["projects"],
+    queryFn: api.getProjects,
+  });
+
+  const effectiveProjectId =
+    isProjectsSuccess &&
+    selectedProjectId &&
+    !projects.some((p) => p.id === selectedProjectId)
+      ? null
+      : selectedProjectId;
+
+  const activeProject =
+    projects.find((p) => p.id === effectiveProjectId) || null;
 
   const { data: tasks = [], isLoading: isTasksLoading } = useQuery<Task[]>({
-    queryKey: ['tasks'],
-    queryFn: api.getTasks,
+    queryKey: ["tasks", effectiveProjectId],
+    queryFn: () => api.getTasks(effectiveProjectId),
   });
 
   const effectiveTaskId =
-    (selectedTaskId && tasks.some((t) => t.id === selectedTaskId) ? selectedTaskId : null) ||
-    (tasks.length > 0 ? tasks[0].id : '');
+    (selectedTaskId && tasks.some((t) => t.id === selectedTaskId)
+      ? selectedTaskId
+      : null) || (tasks.length > 0 ? tasks[0].id : "");
 
   // 2. Health check
   useEffect(() => {
@@ -115,18 +177,18 @@ function DashboardContent() {
   // Keyboard shortcut Ctrl+N / Cmd+N
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'n') {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "n") {
         e.preventDefault();
         setIsModalOpen(true);
       }
     };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
   }, []);
 
   // 3. Fetch active task detail & patches (no polling needed - handled via SSE)
   const { data: taskDetail } = useQuery({
-    queryKey: ['task', effectiveTaskId],
+    queryKey: ["task", effectiveTaskId],
     queryFn: () => (effectiveTaskId ? api.getTask(effectiveTaskId) : null),
     enabled: !!effectiveTaskId,
   });
@@ -136,22 +198,22 @@ function DashboardContent() {
     tasks.find((t) => t.id === effectiveTaskId) ||
     (tasks.length > 0 ? tasks[0] : undefined);
   const activePatches = taskDetail?.patches || [];
-  const isExploring = activeTask?.status === 'exploring';
+  const isExploring = activeTask?.status === "exploring";
 
   const { data: taskLogs = [], isLoading: isLogsLoading } = useQuery({
-    queryKey: ['task_logs', effectiveTaskId],
+    queryKey: ["task_logs", effectiveTaskId],
     queryFn: () => (effectiveTaskId ? api.getTaskLogs(effectiveTaskId) : []),
     enabled: !!effectiveTaskId,
   });
 
   const { data: planData, isLoading: isPlanLoading } = useQuery({
-    queryKey: ['plan', effectiveTaskId],
+    queryKey: ["plan", effectiveTaskId],
     queryFn: () => (effectiveTaskId ? api.getPlan(effectiveTaskId) : null),
     enabled: !!effectiveTaskId,
   });
 
   const activePlan: StandardPlan | null | undefined =
-    planData && typeof planData === 'object' && 'plan' in planData
+    planData && typeof planData === "object" && "plan" in planData
       ? (planData as { plan?: StandardPlan | null }).plan
       : (planData as StandardPlan | null | undefined);
 
@@ -165,26 +227,29 @@ function DashboardContent() {
     eventSource.onmessage = (event) => {
       try {
         const payload = JSON.parse(event.data);
-        if (payload.type === 'log') {
-          qc.setQueryData<TaskLogEntry[]>(['task_logs', effectiveTaskId], (oldLogs = []) => {
-            const exists = oldLogs.some(
-              (l) =>
-                l.step_number === payload.data.step_number &&
-                l.tool_name === payload.data.tool_name
-            );
-            if (exists) return oldLogs;
-            return [...oldLogs, payload.data];
-          });
+        if (payload.type === "log") {
+          qc.setQueryData<TaskLogEntry[]>(
+            ["task_logs", effectiveTaskId],
+            (oldLogs = []) => {
+              const exists = oldLogs.some(
+                (l) =>
+                  l.step_number === payload.data.step_number &&
+                  l.tool_name === payload.data.tool_name,
+              );
+              if (exists) return oldLogs;
+              return [...oldLogs, payload.data];
+            },
+          );
         } else if (
-          payload.type === 'patch_ready' ||
-          payload.type === 'status_changed' ||
-          payload.type === 'exploration_failed' ||
-          payload.type === 'plan_ready'
+          payload.type === "patch_ready" ||
+          payload.type === "status_changed" ||
+          payload.type === "exploration_failed" ||
+          payload.type === "plan_ready"
         ) {
-          qc.invalidateQueries({ queryKey: ['task', effectiveTaskId] });
-          qc.invalidateQueries({ queryKey: ['tasks'] });
-          qc.invalidateQueries({ queryKey: ['task_logs', effectiveTaskId] });
-          qc.invalidateQueries({ queryKey: ['plan', effectiveTaskId] });
+          qc.invalidateQueries({ queryKey: ["task", effectiveTaskId] });
+          qc.invalidateQueries({ queryKey: ["tasks"] });
+          qc.invalidateQueries({ queryKey: ["task_logs", effectiveTaskId] });
+          qc.invalidateQueries({ queryKey: ["plan", effectiveTaskId] });
         }
       } catch {
         // Ping or non-json message
@@ -202,38 +267,59 @@ function DashboardContent() {
 
   // Mutations
   const createMutation = useMutation({
-    mutationFn: async ({ data }: { data: TaskCreateInput; autoRun: boolean }) => {
-      return await api.createTask(data);
+    mutationFn: async ({
+      data,
+    }: {
+      data: TaskCreateInput;
+      autoRun: boolean;
+    }) => {
+      const matchedProjectId =
+        data.project_id ||
+        projects.find((p) => p.repo_full_name === data.repo_full_name)?.id ||
+        effectiveProjectId ||
+        undefined;
+      return await api.createTask({ ...data, project_id: matchedProjectId });
     },
     onSuccess: (newTask, { autoRun }) => {
-      qc.invalidateQueries({ queryKey: ['tasks'] });
+      qc.invalidateQueries({ queryKey: ["tasks"] });
       setSelectedTaskId(newTask.id);
       if (autoRun) {
-        runMutation.mutate({ taskId: newTask.id, language, model: selectedModel });
+        runMutation.mutate({
+          taskId: newTask.id,
+          language,
+          model: selectedModel,
+        });
       }
     },
   });
 
   const runMutation = useMutation({
-    mutationFn: ({ taskId, language, model }: { taskId: string; language: string; model: string }) =>
-      api.runTask(taskId, language, model),
+    mutationFn: ({
+      taskId,
+      language,
+      model,
+    }: {
+      taskId: string;
+      language: string;
+      model: string;
+    }) => api.runTask(taskId, language, model),
     onMutate: async ({ taskId }) => {
-      qc.setQueryData<TaskDetail | null>(['task', taskId], (old) => {
+      qc.setQueryData<TaskDetail | null>(["task", taskId], (old) => {
         if (!old) return old;
-        return { ...old, task: { ...old.task, status: 'exploring' } };
+        return { ...old, task: { ...old.task, status: "exploring" } };
       });
     },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['tasks'] });
-      qc.invalidateQueries({ queryKey: ['task', effectiveTaskId] });
-      qc.invalidateQueries({ queryKey: ['plan', effectiveTaskId] });
-      qc.invalidateQueries({ queryKey: ['task_logs', effectiveTaskId] });
+    onSuccess: (_data, vars) => {
+      qc.invalidateQueries({ queryKey: ["tasks"] });
+      qc.invalidateQueries({ queryKey: ["task", vars.taskId] });
+      qc.invalidateQueries({ queryKey: ["plan", vars.taskId] });
+      qc.invalidateQueries({ queryKey: ["task_logs", vars.taskId] });
     },
     onError: (err: unknown) => {
-      qc.invalidateQueries({ queryKey: ['tasks'] });
-      qc.invalidateQueries({ queryKey: ['task', effectiveTaskId] });
-      qc.invalidateQueries({ queryKey: ['task_logs', effectiveTaskId] });
-      let detail = 'Error occurred';
+      qc.invalidateQueries({ queryKey: ["tasks"] });
+      qc.invalidateQueries({ queryKey: ["task", effectiveTaskId] });
+      qc.invalidateQueries({ queryKey: ["task_logs", effectiveTaskId] });
+      let detail = "Error occurred";
       if (axios.isAxiosError(err)) {
         detail = err.response?.data?.detail || err.message;
       } else if (err instanceof Error) {
@@ -246,10 +332,10 @@ function DashboardContent() {
   const resetMutation = useMutation({
     mutationFn: (taskId: string) => api.resetTask(taskId),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['tasks'] });
-      qc.invalidateQueries({ queryKey: ['task', effectiveTaskId] });
-      qc.invalidateQueries({ queryKey: ['plan', effectiveTaskId] });
-      qc.invalidateQueries({ queryKey: ['task_logs', effectiveTaskId] });
+      qc.invalidateQueries({ queryKey: ["tasks"] });
+      qc.invalidateQueries({ queryKey: ["task", effectiveTaskId] });
+      qc.invalidateQueries({ queryKey: ["plan", effectiveTaskId] });
+      qc.invalidateQueries({ queryKey: ["task_logs", effectiveTaskId] });
     },
   });
 
@@ -259,36 +345,56 @@ function DashboardContent() {
       if (selectedTaskId === deletedId) {
         setSelectedTaskId(null);
       }
-      qc.invalidateQueries({ queryKey: ['tasks'] });
+      qc.invalidateQueries({ queryKey: ["tasks"] });
     },
   });
 
   const approveMutation = useMutation({
-    mutationFn: ({ taskId }: { taskId: string; comment?: string; language: string }) =>
-      api.downloadPatch(taskId),
+    mutationFn: ({
+      taskId,
+      language: lang,
+    }: {
+      taskId: string;
+      comment?: string;
+      language: string;
+    }) => api.approveTask(taskId, lang),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["tasks", selectedProjectId] });
+      qc.invalidateQueries({ queryKey: ["task", effectiveTaskId] });
+    },
+    onError: (err: unknown) => {
+      let detail = "Gagal membuat Draft PR";
+      if (axios.isAxiosError(err)) {
+        detail = err.response?.data?.detail || err.message;
+      } else if (err instanceof Error) {
+        detail = err.message;
+      }
+      alert(`Draft PR Error: ${detail}`);
+    },
   });
 
   const rejectMutation = useMutation({
     mutationFn: ({ taskId, reason }: { taskId: string; reason?: string }) =>
       api.rejectTask(taskId, reason),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['tasks'] });
-      qc.invalidateQueries({ queryKey: ['task', effectiveTaskId] });
-      qc.invalidateQueries({ queryKey: ['task_logs', effectiveTaskId] });
-      qc.invalidateQueries({ queryKey: ['plan', effectiveTaskId] });
+      qc.invalidateQueries({ queryKey: ["tasks"] });
+      qc.invalidateQueries({ queryKey: ["task", effectiveTaskId] });
+      qc.invalidateQueries({ queryKey: ["task_logs", effectiveTaskId] });
+      qc.invalidateQueries({ queryKey: ["plan", effectiveTaskId] });
     },
   });
 
   const generatePlanMutation = useMutation({
-    mutationFn: (taskId: string) => api.generatePlan(taskId, language),
+    mutationFn: (taskId: string) =>
+      api.generatePlan(taskId, language, selectedModel),
     onSuccess: (newPlan) => {
-      qc.setQueryData(['plan', effectiveTaskId], newPlan);
-      qc.invalidateQueries({ queryKey: ['plan', effectiveTaskId] });
-      qc.invalidateQueries({ queryKey: ['task', effectiveTaskId] });
-      qc.invalidateQueries({ queryKey: ['tasks'] });
+      qc.setQueryData(["plan", effectiveTaskId], newPlan);
+      qc.invalidateQueries({ queryKey: ["plan", effectiveTaskId] });
+      qc.invalidateQueries({ queryKey: ["task", effectiveTaskId] });
+      qc.invalidateQueries({ queryKey: ["tasks"] });
     },
     onError: (err: unknown) => {
-      let detail = 'Gagal membuat plan';
+      let detail = "Gagal membuat plan";
       if (axios.isAxiosError(err)) {
         detail = err.response?.data?.detail || err.message;
       } else if (err instanceof Error) {
@@ -306,7 +412,7 @@ function DashboardContent() {
       notes,
     }: {
       taskId: string;
-      decision: 'approve' | 'revise' | 'reject';
+      decision: "approve" | "revise" | "reject";
       selectedOption?: string;
       notes?: string;
     }) =>
@@ -315,18 +421,18 @@ function DashboardContent() {
         decision,
         selectedOption,
         notes,
-        decision === 'approve',
+        decision === "approve",
         language,
-        selectedModel
+        selectedModel,
       ),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['plan', effectiveTaskId] });
-      qc.invalidateQueries({ queryKey: ['task', effectiveTaskId] });
-      qc.invalidateQueries({ queryKey: ['tasks'] });
-      qc.invalidateQueries({ queryKey: ['task_logs', effectiveTaskId] });
+      qc.invalidateQueries({ queryKey: ["plan", effectiveTaskId] });
+      qc.invalidateQueries({ queryKey: ["task", effectiveTaskId] });
+      qc.invalidateQueries({ queryKey: ["tasks"] });
+      qc.invalidateQueries({ queryKey: ["task_logs", effectiveTaskId] });
     },
     onError: (err: unknown) => {
-      let detail = 'Gagal merekam keputusan';
+      let detail = "Gagal merekam keputusan";
       if (axios.isAxiosError(err)) {
         detail = err.response?.data?.detail || err.message;
       } else if (err instanceof Error) {
@@ -336,7 +442,44 @@ function DashboardContent() {
     },
   });
 
-  const activeRepo = activeTask?.repo_full_name.split('/')[1] || activeTask?.repo_full_name || 'gopos-app';
+  const scanProjectMutation = useMutation({
+    mutationFn: (projectId: string) => api.scanProject(projectId, language),
+    onSuccess: (result) => {
+      qc.invalidateQueries({ queryKey: ["projects"] });
+      qc.invalidateQueries({ queryKey: ["tasks", selectedProjectId] });
+      alert(result.message);
+    },
+  });
+
+  const createProjectMutation = useMutation({
+    mutationFn: (payload: ProjectCreateInput) => api.createProject(payload),
+    onSuccess: (created) => {
+      qc.invalidateQueries({ queryKey: ["projects"] });
+      setSelectedProjectId(created.id);
+    },
+  });
+
+  const approveProposedMutation = useMutation({
+    mutationFn: (taskId: string) => api.approveProposedTask(taskId),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["tasks", selectedProjectId] });
+      qc.invalidateQueries({ queryKey: ["task", effectiveTaskId] });
+    },
+  });
+
+  const rejectProposedMutation = useMutation({
+    mutationFn: ({ taskId, reason }: { taskId: string; reason?: string }) =>
+      api.rejectProposedTask(taskId, reason),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["tasks", selectedProjectId] });
+      qc.invalidateQueries({ queryKey: ["task", effectiveTaskId] });
+    },
+  });
+
+  const activeRepo =
+    activeTask?.repo_full_name.split("/")[1] ||
+    activeTask?.repo_full_name ||
+    "gopos-app";
 
   return (
     <div className="min-h-screen bg-slate-50 flex text-slate-900">
@@ -346,6 +489,14 @@ function DashboardContent() {
         isBackendConnected={isBackendConnected}
         selectedModel={selectedModel}
         onModelChange={setSelectedModel}
+        projects={projects}
+        selectedProjectId={selectedProjectId}
+        onProjectChange={setSelectedProjectId}
+        onScanProject={(pid) => scanProjectMutation.mutate(pid)}
+        isScanningProject={scanProjectMutation.isPending}
+        onCreateProject={async (payload) => {
+          await createProjectMutation.mutateAsync(payload);
+        }}
       />
 
       <div className="flex-1 flex flex-col min-w-0">
@@ -365,7 +516,7 @@ function DashboardContent() {
             hasPr={!!activeTask?.pr_number}
           />
 
-          {currentTab === 'dashboard' && (
+          {currentTab === "dashboard" && (
             <div className="space-y-5">
               <LiveTurnBanner
                 status={activeTask?.status}
@@ -377,7 +528,7 @@ function DashboardContent() {
                 status={activeTask?.status}
                 logs={taskLogs}
                 isExploring={isExploring}
-                onOpenFullOffice={() => setCurrentTab('office')}
+                onOpenFullOffice={() => setCurrentTab("office")}
               />
 
               <div className="flex items-center justify-between bg-white border border-slate-200 px-4 py-2 rounded-xl text-xs font-mono shadow-xs">
@@ -390,8 +541,8 @@ function DashboardContent() {
                       key={taskItem.id}
                       className={`inline-flex items-center rounded-lg text-xs font-mono font-medium transition-all ${
                         taskItem.id === effectiveTaskId
-                          ? 'bg-indigo-50 text-indigo-700 font-bold border border-indigo-200 shadow-2xs'
-                          : 'text-slate-600 hover:bg-slate-100'
+                          ? "bg-indigo-50 text-indigo-700 font-bold border border-indigo-200 shadow-2xs"
+                          : "text-slate-600 hover:bg-slate-100"
                       }`}
                     >
                       <button
@@ -404,7 +555,9 @@ function DashboardContent() {
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
-                          if (window.confirm(`Hapus task "${taskItem.title}"?`)) {
+                          if (
+                            window.confirm(`Hapus task "${taskItem.title}"?`)
+                          ) {
                             deleteMutation.mutate(taskItem.id);
                           }
                         }}
@@ -433,7 +586,9 @@ function DashboardContent() {
                 plan={activePlan}
                 task={activeTask}
                 isLoading={isPlanLoading}
-                onGeneratePlan={() => activeTask && generatePlanMutation.mutate(activeTask.id)}
+                onGeneratePlan={() =>
+                  activeTask && generatePlanMutation.mutate(activeTask.id)
+                }
                 onDecide={(decision, selectedOption, notes) =>
                   activeTask &&
                   decidePlanMutation.mutate({
@@ -465,10 +620,21 @@ function DashboardContent() {
                   <ActionControls
                     task={activeTask}
                     patches={activePatches}
-                    onRun={() => activeTask && runMutation.mutate({ taskId: activeTask.id, language, model: selectedModel })}
+                    onRun={() =>
+                      activeTask &&
+                      runMutation.mutate({
+                        taskId: activeTask.id,
+                        language,
+                        model: selectedModel,
+                      })
+                    }
                     onApprove={(comment) =>
                       activeTask &&
-                      approveMutation.mutate({ taskId: activeTask.id, comment, language })
+                      approveMutation.mutate({
+                        taskId: activeTask.id,
+                        comment,
+                        language,
+                      })
                     }
                     onReject={(reason) =>
                       activeTask &&
@@ -476,6 +642,21 @@ function DashboardContent() {
                     }
                     onReset={() =>
                       activeTask && resetMutation.mutate(activeTask.id)
+                    }
+                    onApproveProposed={() =>
+                      activeTask &&
+                      approveProposedMutation.mutate(activeTask.id)
+                    }
+                    onRejectProposed={(reason) =>
+                      activeTask &&
+                      rejectProposedMutation.mutate({
+                        taskId: activeTask.id,
+                        reason,
+                      })
+                    }
+                    isProposedActionLoading={
+                      approveProposedMutation.isPending ||
+                      rejectProposedMutation.isPending
                     }
                     isRunLoading={runMutation.isPending}
                     isApproveLoading={approveMutation.isPending}
@@ -487,24 +668,33 @@ function DashboardContent() {
             </div>
           )}
 
-          {currentTab === 'office' && (
-            <Suspense fallback={<div className="p-8 text-center text-xs text-slate-500">Loading 2D Office...</div>}>
+          {currentTab === "office" && (
+            <Suspense
+              fallback={
+                <div className="p-8 text-center text-xs text-slate-500">
+                  Loading 2D Office...
+                </div>
+              }
+            >
               <Office2DFullPage
                 activeTask={activeTask}
                 logs={taskLogs}
                 isExploring={isExploring}
-                onGoToDashboard={() => setCurrentTab('dashboard')}
+                onGoToDashboard={() => setCurrentTab("dashboard")}
               />
             </Suspense>
           )}
 
-          {currentTab === 'team' && (
+          {currentTab === "team" && (
             <div className="space-y-5">
-              <TeamDiscussion key={activeTask?.id || 'none'} task={activeTask} />
+              <TeamDiscussion
+                key={activeTask?.id || "none"}
+                task={activeTask}
+              />
             </div>
           )}
 
-          {currentTab === 'logs' && (
+          {currentTab === "logs" && (
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
               <div className="lg:col-span-1">
                 <TaskList
@@ -526,7 +716,7 @@ function DashboardContent() {
           )}
 
           {/* Tab 3: PR & Patch History */}
-          {currentTab === 'prs' && (
+          {currentTab === "prs" && (
             <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-xs space-y-4">
               <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                 <div className="flex items-center gap-2">
@@ -538,22 +728,37 @@ function DashboardContent() {
               </div>
 
               <div className="divide-y divide-slate-100">
-                {tasks.filter((taskItem) => taskItem.status === 'approved' || taskItem.status === 'pr_created' || taskItem.pr_number).length === 0 ? (
+                {tasks.filter(
+                  (taskItem) =>
+                    taskItem.status === "approved" ||
+                    taskItem.status === "pr_created" ||
+                    taskItem.pr_number,
+                ).length === 0 ? (
                   <div className="py-8 text-center text-xs text-slate-400 font-mono">
                     {t.commandBoard.noApprovedPrs}
                   </div>
                 ) : (
                   tasks
-                    .filter((taskItem) => taskItem.status === 'approved' || taskItem.status === 'pr_created' || taskItem.pr_number)
+                    .filter(
+                      (taskItem) =>
+                        taskItem.status === "approved" ||
+                        taskItem.status === "pr_created" ||
+                        taskItem.pr_number,
+                    )
                     .map((taskItem) => (
                       <div
                         key={taskItem.id}
                         className="py-3 flex items-center justify-between flex-wrap gap-2 text-xs font-mono"
                       >
                         <div>
-                          <div className="font-bold text-slate-900">{taskItem.title}</div>
+                          <div className="font-bold text-slate-900">
+                            {taskItem.title}
+                          </div>
                           <div className="text-[11px] text-slate-500">
-                            {taskItem.repo_full_name} • {taskItem.pr_number ? `PR #${taskItem.pr_number}` : 'Mode Intip'}
+                            {taskItem.repo_full_name} •{" "}
+                            {taskItem.pr_number
+                              ? `PR #${taskItem.pr_number}`
+                              : "Mode Intip"}
                           </div>
                         </div>
 
@@ -579,18 +784,23 @@ function DashboardContent() {
 
       <Suspense fallback={null}>
         <TaskModal
+          key={effectiveProjectId || "all-projects"}
           isOpen={isModalOpen}
           onClose={() => setIsModalOpen(false)}
           onSubmit={(data, autoRun) => createMutation.mutate({ data, autoRun })}
           isLoading={createMutation.isPending}
-          defaultRepo={activeTask?.repo_full_name || 'NamiraAulia/gopos-app'}
+          defaultRepo={
+            activeProject?.repo_full_name ||
+            activeTask?.repo_full_name ||
+            "NamiraAulia/gopos-app"
+          }
         />
 
         <SentryModal
           isOpen={isSentryModalOpen}
           onClose={() => setIsSentryModalOpen(false)}
           onTestTriggered={() => {
-            qc.invalidateQueries({ queryKey: ['tasks'] });
+            qc.invalidateQueries({ queryKey: ["tasks"] });
           }}
         />
 

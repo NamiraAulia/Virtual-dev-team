@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 class TaskStatus(str, Enum):
     """Lifecycle states of a maintenance task."""
 
+    PROPOSED = "proposed"
     PENDING = "pending"
     EXPLORING = "exploring"
     PLAN_READY = "plan_ready"
@@ -35,6 +36,13 @@ class TaskCreate(BaseModel):
         pattern=r"^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$",
         description="GitHub repo in 'owner/name' format",
     )
+    project_id: Optional[str] = Field(default=None, description="Owning project ID for workspace isolation")
+    source: str = Field(default="manual", description="Origin: manual | webhook | scanner")
+    fingerprint: Optional[str] = Field(default=None, description="Deduplication key for scanner findings")
+    initial_status: Optional[TaskStatus] = Field(
+        default=None,
+        description="Optional initial status (defaults to 'pending'; scanner uses 'proposed')",
+    )
 
 
 class TaskRecord(BaseModel):
@@ -44,6 +52,9 @@ class TaskRecord(BaseModel):
     title: str
     description: str
     repo_full_name: str
+    project_id: Optional[str] = None
+    source: str = "manual"
+    fingerprint: Optional[str] = None
     status: TaskStatus
     pr_number: Optional[int] = None
     pr_url: Optional[str] = None

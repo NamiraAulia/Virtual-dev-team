@@ -1,0 +1,116 @@
+from __future__ import annotations
+
+"""
+Project API routes (v1).
+
+REST endpoints for managing isolated project workspaces, token budget limits,
+and querying per-project Office 2D realtime agent desk states.
+"""
+
+from typing import List, Optional
+
+# pyrefly: ignore [missing-import]
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+
+from app.config import Settings, get_settings
+from app.domain.project import AgentStateRecord, ProjectCreate, ProjectRecord, ProjectUpdate
+from app.infrastructure.database.supabase_client import SupabaseClient
+from app.infrastructure.security.auth import verify_api_key
+from app.use_cases.repo_scanner import ScanResult, repo_scanner_use_case
+
+router = APIRouter(prefix="/api/v1/projects", tags=["projects"])
+
+
+def get_db(settings: Settings = Depends(get_settings)) -> SupabaseClient:
+    """Provide a SupabaseClient instance."""
+    return SupabaseClient(url=settings.supabase_url, key=settings.supabase_service_role_key)
+
+
+@router.get("", response_model=List[ProjectRecord])
+def list_projects(db: SupabaseClient = Depends(get_db)) -> List[ProjectRecord]:
+    """List all registered isolated projects."""
+    return db.list_projects()
+
+
+@router.post("", response_model=ProjectRecord, status_code=201)
+def create_project(
+    payload: ProjectCreate,
+    db: SupabaseClient = Depends(get_db),
+    _: None = Depends(verify_api_key),
+) -> ProjectRecord:
+    """Register a new isolated project workspace."""
+    existing = db.get_project_by_repo(payload.repo_full_name)
+    if existing:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Project for repository '{payload.repo_full_name}' already exists (id={existing.id}).",
+        )
+    return db.create_project(payload)
+
+
+@router.get("/{project_id}", response_model=ProjectRecord)
+def get_project(
+    project_id: str,
+    db: SupabaseClient = Depends(get_db),
+) -> ProjectRecord:
+    """Fetch a single project by ID."""
+    project = db.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    return project
+
+
+@router.patch("/{project_id}", response_model=ProjectRecord)
+def update_project(
+    project_id: str,
+    payload: ProjectUpdate,
+    db: SupabaseClient = Depends(get_db),
+    _: None = Depends(verify_api_key),
+) -> ProjectRecord:
+    """Update project configuration, scan checkpoint, or daily token cap."""
+    updated = db.update_project(project_id, payload)
+    if not updated:
+        raise HTTPException(status_code=404, detail="Project not found")
+    return updated
+
+
+@router.get("/{project_id}/agent-states", response_model=List[AgentStateRecord])
+def get_project_agent_states(
+    project_id: str,
+    db: SupabaseClient = Depends(get_db),
+) -> List[AgentStateRecord]:
+    """Return realtime agent desk states (PM, Developer, QA) for a specific project."""
+    project = db.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    return db.get_agent_states(project_id)
+
+
+class ScanTriggerRequest(BaseModel):
+    """Optional parameters for triggering a proactive repository scan."""
+
+    max_files: int = 10
+    language: str = "id"
+
+
+@router.post("/{project_id}/scan", response_model=ScanResult)
+async def scan_project_repository(
+    project_id: str,
+    payload: Optional[ScanTriggerRequest] = None,
+    db: SupabaseClient = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    _: None = Depends(verify_api_key),
+) -> ScanResult:
+    """Run incremental static pre-filter + single-pass triage to propose tasks."""
+    project = db.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    req = payload or ScanTriggerRequest()
+    return await repo_scanner_use_case.execute(
+        project_id=project_id,
+        db=db,
+        settings=settings,
+        max_files=req.max_files,
+        language=req.language,
+    )

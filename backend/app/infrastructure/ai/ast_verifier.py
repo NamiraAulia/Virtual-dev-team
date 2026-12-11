@@ -343,9 +343,26 @@ def verify_patch_set(
     if plan_affected_files:
         planned_norm = {p.strip().lstrip("./") for p in plan_affected_files if p.strip()}
         if planned_norm:
-            unplanned = [
-                f for f in checked_files if f.strip().lstrip("./") not in planned_norm
-            ]
+            def _matches_planned(fpath: str) -> bool:
+                norm_f = fpath.strip().lstrip("./")
+                return norm_f in planned_norm or any(
+                    norm_f.endswith(pf) or pf.endswith(norm_f) for pf in planned_norm
+                )
+
+            matched = [f for f in checked_files if _matches_planned(f)]
+            if not matched:
+                return VerificationReport(
+                    passed=False,
+                    checked_files=checked_files,
+                    checks_passed=checks_passed,
+                    checks_total=checks_total,
+                    error_message=(
+                        f"Patch files {checked_files} do not match any of the approved plan's affected_files "
+                        f"{sorted(planned_norm)}. You MUST modify the approved option's target file(s)."
+                    ),
+                )
+
+            unplanned = [f for f in checked_files if not _matches_planned(f)]
             if unplanned:
                 safety_score = max(12.0, safety_score - 2.0)
 

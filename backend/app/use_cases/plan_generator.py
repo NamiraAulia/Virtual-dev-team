@@ -46,10 +46,13 @@ You have access to 3 codebase exploration tools:
 
 Core Directives:
 - Do NOT generate git diff patches in this step. Your sole deliverable is the Architectural Plan.
-- Always provide 3 distinct solution options:
-  - Option A: Minimal Quick Fix / Hotfix (Low effort, low scope, immediate mitigation).
+- Always explore the repository first using list_directory, search_code, or read_file (and the provided context) so every file path in `affected_files` is a REAL file path that exists in this repository (unless creating a brand-new file in Option C, which must be explicitly stated in `steps`).
+- Never use placeholder paths (like `path/to/file.py`) or files from unrelated repositories.
+- Always provide 3 distinct solution options with genuinely different scope, steps, and `affected_files`:
+  - Option A: Minimal Quick Fix / Hotfix (Low effort, minimal file scope, immediate mitigation).
   - Option B: Standard / Recommended Solution (Balanced code quality, robust, standard best practices).
-  - Option C: Comprehensive Architectural Refactor (Addresses root design, higher effort, future-proof).
+  - Option C: Comprehensive Architectural Refactor (Addresses root design, broader file scope, future-proof).
+- Each option's `steps` MUST directly reference and operate on the exact files listed in that option's `affected_files`.
 - Detail the impact assessment across functionality, data integrity, performance, and security.
 - List test cases suggested by QA and 1-3 clarification questions for the human project owner.
 
@@ -146,6 +149,34 @@ class PlanGeneratorUseCase:
             for p, c in prefetched.items():
                 context_blocks.append(f"--- [File: {p}] ---\n{c}\n--- [End {p}] ---")
 
+        # Shallow repository tree discovery so Gemini always knows real file paths
+        repo_files: list[str] = list(prefetched.keys()) if prefetched else []
+        try:
+            root_entries = await asyncio.to_thread(github.list_directory, "")
+            if isinstance(root_entries, list):
+                tree_lines: list[str] = []
+                for item in root_entries:
+                    if not isinstance(item, dict):
+                        continue
+                    item_path = item.get("path") or item.get("name") or ""
+                    item_type = item.get("type", "file")
+                    if item_path:
+                        tree_lines.append(f"- {item_path} ({item_type})")
+                        if item_type == "file" and item_path not in repo_files:
+                            repo_files.append(item_path)
+                        elif item_type == "dir" and item_path in ("src", "app", "backend", "frontend"):
+                            sub_entries = await asyncio.to_thread(github.list_directory, item_path)
+                            if isinstance(sub_entries, list):
+                                for sub in sub_entries[:20]:
+                                    if isinstance(sub, dict) and sub.get("path"):
+                                        tree_lines.append(f"  - {sub['path']} ({sub.get('type', 'file')})")
+                                        if sub.get("type") == "file" and sub["path"] not in repo_files:
+                                            repo_files.append(sub["path"])
+                if tree_lines:
+                    context_blocks.append("--- [Repository File Tree] ---\n" + "\n".join(tree_lines[:60]) + "\n--- [End File Tree] ---")
+        except Exception as tree_err:
+            logger.debug("PlanGenerator: Shallow tree listing skipped: %s", tree_err)
+
         context_str = "\n\n".join(context_blocks)
         lang_directive = (
             "\n\nLanguage Directive:\n"
@@ -161,7 +192,7 @@ class PlanGeneratorUseCase:
         def list_directory(path: str = "") -> list[dict]:
             return github.list_directory(path=path)
 
-        def read_file(file_path: str, start_line: int | None = None, end_line: int | None = None) -> dict:
+        def read_file(file_path: str, start_line: Optional[int] = None, end_line: Optional[int] = None) -> dict:
             return github.read_file(file_path=file_path, start_line=start_line, end_line=end_line)
 
         def search_code(query: str) -> list[dict]:
@@ -236,11 +267,12 @@ class PlanGeneratorUseCase:
 
         try:
             client = genai.Client(api_key=settings.google_generative_ai_api_key)
+            active_model = target_model
             while round_count < 3:
                 round_count += 1
-                response = await asyncio.to_thread(
-                    client.models.generate_content,
-                    model=target_model,
+                response, active_model = await self._call_gemini_with_fallback(
+                    client=client,
+                    preferred_model=active_model,
                     contents=contents,
                     config=config,
                 )
@@ -281,15 +313,15 @@ class PlanGeneratorUseCase:
                     tool_responses.append(
                         types.Part.from_function_response(name=fc.name, response={"result": res})
                     )
-                contents.append(types.Content(role="tool", parts=tool_responses))
+                contents.append(types.Content(role="user", parts=tool_responses))
 
             if not final_text:
                 # Force synthesis round if rounds exhausted
-                synth_resp = await asyncio.to_thread(
-                    client.models.generate_content,
-                    model=target_model,
+                synth_resp, active_model = await self._call_gemini_with_fallback(
+                    client=client,
+                    preferred_model=active_model,
                     contents=contents + [types.Content(role="user", parts=[types.Part.from_text(text="Formulasikan JSON Standard Plan sekarang.")])],
-                    config=types.GenerateContentConfig(temperature=0.0, system_instruction=PLAN_SYSTEM_INSTRUCTION),
+                    config=types.GenerateContentConfig(temperature=0.0, system_instruction=PLAN_SYSTEM_INSTRUCTION + lang_directive),
                 )
                 final_text = synth_resp.text or ""
 
@@ -297,7 +329,12 @@ class PlanGeneratorUseCase:
             plan = StandardPlan(**plan_dict)
         except Exception as e:
             logger.warning("Gemini Plan generation unavailable or failed (%s). Activating deterministic architectural plan fallback.", e)
-            plan = self._generate_contextual_fallback_plan(task, language)
+            await _emit_log(
+                "gemini_fallback",
+                {"error": str(e)[:200]},
+                f"Gemini Plan generation failed ({str(e)[:200]}). Activated fallback plan.",
+            )
+            plan = self._generate_contextual_fallback_plan(task, language, repo_files=repo_files)
 
         # Save to database
         db.save_plan(plan)
@@ -324,9 +361,56 @@ class PlanGeneratorUseCase:
         logger.info("PlanGenerator: Successfully generated StandardPlan for task id=%s", task.id)
         return updated_task, plan
 
-    def _generate_contextual_fallback_plan(self, task: TaskRecord, language: str = "id") -> StandardPlan:
+    async def _call_gemini_with_fallback(
+        self,
+        client: genai.Client,
+        preferred_model: str,
+        contents: list[types.Content],
+        config: types.GenerateContentConfig,
+    ) -> tuple[Any, str]:
+        """Call Gemini generate_content with fallback models and brief retry on 429/503/404."""
+        models_to_try = [preferred_model] + [
+            m for m in GeminiEngine.FALLBACK_MODELS if m != preferred_model
+        ]
+        last_error: Exception | None = None
+
+        for attempt in range(2):
+            for candidate in models_to_try:
+                try:
+                    resp = await asyncio.to_thread(
+                        client.models.generate_content,
+                        model=candidate,
+                        contents=contents,
+                        config=config,
+                    )
+                    if candidate != preferred_model:
+                        logger.info("PlanGenerator: Switched to fallback model '%s'", candidate)
+                    return resp, candidate
+                except Exception as err:
+                    err_str = str(err)
+                    if any(code in err_str for code in ["429", "RESOURCE_EXHAUSTED", "Quota exceeded", "503", "404", "NOT_FOUND"]):
+                        logger.warning("PlanGenerator: Model '%s' failed (%s), trying next fallback...", candidate, err_str[:160])
+                        last_error = err
+                        continue
+                    raise
+
+            if attempt == 0 and last_error and any(x in str(last_error) for x in ["429", "RESOURCE_EXHAUSTED", "Quota exceeded"]):
+                delay_match = re.search(r"retry in (\d+(?:\.\d+)?)s", str(last_error))
+                retry_wait = min(float(delay_match.group(1)), 10.0) if delay_match else 5.0
+                await asyncio.sleep(retry_wait)
+
+        raise last_error or RuntimeError("All Gemini model candidates failed during planning.")
+
+    def _generate_contextual_fallback_plan(
+        self,
+        task: TaskRecord,
+        language: str = "id",
+        repo_files: list[str] | None = None,
+    ) -> StandardPlan:
         """Generate high-quality contextual 7-element StandardPlan when LLM API is offline or key is invalid."""
-        is_font_or_ui = any(kw in (task.title + " " + task.description).lower() for kw in ["font", "size", "tampilan", "ui", "lansia", "read", "teks"])
+        discovered = [f for f in (repo_files or []) if f]
+        is_gopos_repo = "gopos" in task.repo_full_name.lower() or any("POSScreen.tsx" in f for f in discovered)
+        is_font_or_ui = is_gopos_repo and any(kw in (task.title + " " + task.description).lower() for kw in ["font", "size", "tampilan", "ui", "lansia", "read", "teks"])
 
         if is_font_or_ui:
             return StandardPlan(
@@ -400,37 +484,48 @@ class PlanGeneratorUseCase:
                 ]
             )
 
-        # Generic architectural fallback
+        # Generic repo-aware architectural fallback
+        primary_file = discovered[0] if discovered else "src/App.tsx"
+        secondary_file = discovered[1] if len(discovered) > 1 else primary_file
+        tertiary_file = discovered[2] if len(discovered) > 2 else secondary_file
+
+        opt_a_files = [primary_file]
+        opt_b_files = list(dict.fromkeys([primary_file, secondary_file]))
+        opt_c_files = list(dict.fromkeys([primary_file, secondary_file, tertiary_file]))
+
         return StandardPlan(
             task_id=task.id,
             problem_summary=f"Analisis arsitektur dan perbaikan untuk tugas: '{task.title}' pada repositori {task.repo_full_name}.",
             knowns=[
                 f"Konteks tugas: {task.description[:120]}...",
-                "Pola arsitektur modular gopos-app dengan React dan modern frontend build."
+                f"Berkas terdeteksi di repositori: {', '.join(opt_c_files)}."
             ],
             unknowns=["Konfirmasi pemilik terkait batas lingkup perubahan."],
             options=[
                 PlanOption(
                     id="A",
                     title="Opsi A: Perbaikan Minimalis & Tertarget",
-                    steps=["Terapkan perbaikan langsung pada modul terkait.", "Validasi fungsi utama."],
-                    affected_files=["src/components/POSScreen.tsx"],
+                    steps=[f"Terapkan perbaikan langsung pada {opt_a_files[0]}.", "Validasi fungsi utama."],
+                    affected_files=opt_a_files,
                     estimated_effort="30 menit",
                     risks="Cakupan terbatas hanya pada kasus yang terdeteksi."
                 ),
                 PlanOption(
                     id="B",
                     title="Opsi B: Solusi Standar Terbaik (Rekomendasi)",
-                    steps=["Perbaiki logika utama.", "Tambahkan validasi defensif.", "Perbarui styling pendukung."],
-                    affected_files=["src/components/POSScreen.tsx", "src/index.css"],
+                    steps=[
+                        f"Perbaiki logika utama pada {opt_b_files[0]}.",
+                        f"Tambahkan validasi defensif dan sinkronisasi pada {', '.join(opt_b_files)}.",
+                    ],
+                    affected_files=opt_b_files,
                     estimated_effort="1 - 2 jam",
                     risks="Risiko minimal dengan uji coba terisolasi."
                 ),
                 PlanOption(
                     id="C",
                     title="Opsi C: Refaktor Menyeluruh",
-                    steps=["Restrukturisasi modul agar dapat dikonfigurasi secara dinamis di masa depan."],
-                    affected_files=["src/App.tsx", "src/components/POSScreen.tsx"],
+                    steps=[f"Restrukturisasi {', '.join(opt_c_files)} agar modular dan mudah diuji di masa depan."],
+                    affected_files=opt_c_files,
                     estimated_effort="3 - 4 jam",
                     risks="Memerlukan waktu pengujian lebih luas."
                 )

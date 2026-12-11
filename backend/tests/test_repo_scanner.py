@@ -1,0 +1,154 @@
+from __future__ import annotations
+
+import os
+import tempfile
+import unittest
+from fastapi.testclient import TestClient
+
+os.environ.setdefault("GOOGLE_GENERATIVE_AI_API_KEY", "test-key")
+os.environ.setdefault("GITHUB_PERSONAL_ACCESS_TOKEN", "test-gh-token")
+os.environ.setdefault("SUPABASE_URL", "https://example.supabase.co")
+os.environ.setdefault("SUPABASE_SERVICE_ROLE_KEY", "test-service-key")
+
+from app.config import get_settings
+from app.domain.project import ProjectCreate, ProjectUpdate
+from app.domain.task import TaskCreate, TaskStatus
+from app.infrastructure.ai.repo_scanner import StaticPreFilter
+from app.infrastructure.database import supabase_client as supabase_client_module
+from app.infrastructure.database.supabase_client import SupabaseClient
+from app.main import app
+from app.use_cases.repo_scanner import RepoScannerUseCase
+
+
+class _FakeGitHubAdapter:
+    """Deterministic GitHubAdapter stub for scanner unit tests."""
+
+    def __init__(self, head_sha: str, files: dict[str, str]) -> None:
+        self._head_sha = head_sha
+        self._files = files
+
+    def get_head_commit_sha(self, branch: str = "main") -> str:
+        return self._head_sha
+
+    def get_changed_files_since(
+        self,
+        base_sha: str | None,
+        head_sha: str,
+        max_cold_start_files: int = 5,
+    ) -> list[str]:
+        if base_sha == head_sha:
+            return []
+        keys = list(self._files.keys())
+        return keys[:max_cold_start_files] if not base_sha else keys
+
+    def read_file(self, path: str) -> str | None:
+        return self._files.get(path)
+
+
+class TestRepoScanner(unittest.IsolatedAsyncioTestCase):
+    """Tests for Phase 2 & 3: Zero-token pre-filter, budget cap, and proactive scanner."""
+
+    def setUp(self) -> None:
+        self._orig_db_path = supabase_client_module._DB_FILE_PATH
+        self._tmp_dir = tempfile.TemporaryDirectory()
+        supabase_client_module._DB_FILE_PATH = os.path.join(self._tmp_dir.name, "test_local_db.json")
+        SupabaseClient._mem_projects.clear()
+        SupabaseClient._mem_agent_states.clear()
+        SupabaseClient._mem_tasks.clear()
+        self.db = SupabaseClient(
+            url="https://example.supabase.co",
+            key="test-service-key",
+        )
+        SupabaseClient._offline_mode = True
+        self.settings = get_settings()
+        self.uc = RepoScannerUseCase()
+        self.client = TestClient(app)
+
+    def tearDown(self) -> None:
+        SupabaseClient._mem_projects.clear()
+        SupabaseClient._mem_agent_states.clear()
+        SupabaseClient._mem_tasks.clear()
+        supabase_client_module._DB_FILE_PATH = self._orig_db_path
+        self._tmp_dir.cleanup()
+
+    def test_static_prefilter_ignores_vendor_and_detects_signals(self) -> None:
+        files = {
+            "node_modules/pkg/index.js": "console.log('ignored');",
+            "src/app.py": "def risky():\n    try:\n        return 1\n    except:\n        pass\n",
+        }
+        signals = StaticPreFilter.scan_files(files)
+        self.assertEqual(len(signals), 1)
+        self.assertEqual(signals[0].file_path, "src/app.py")
+        self.assertEqual(signals[0].category, "bare_except")
+
+        repo_map = StaticPreFilter.build_repo_map({"src/app.py": files["src/app.py"]})
+        self.assertIn("src/app.py", repo_map)
+        self.assertIn("risky", repo_map)
+
+    async def test_scanner_zero_token_fast_exits(self) -> None:
+        proj = self.db.create_project(
+            ProjectCreate(
+                name="FastExit App",
+                repo_full_name="fast/exit-app",
+                last_scanned_commit_sha="sha-1",
+                daily_token_limit=1000,
+                max_proposed_tasks=2,
+            )
+        )
+
+        # 1. Same commit SHA -> no_new_commits ($0)
+        gh_same = _FakeGitHubAdapter("sha-1", {"src/clean.py": "def ok():\n    return True\n"})
+        res1 = await self.uc.execute(proj.id, db=self.db, settings=self.settings, gh=gh_same)
+        self.assertEqual(res1.status, "no_new_commits")
+        self.assertEqual(res1.tokens_used, 0)
+
+        # 2. Clean diff -> clean_no_llm_needed ($0) and advances checkpoint
+        gh_clean = _FakeGitHubAdapter("sha-2", {"src/clean.py": "def ok():\n    return True\n"})
+        res2 = await self.uc.execute(proj.id, db=self.db, settings=self.settings, gh=gh_clean)
+        self.assertEqual(res2.status, "clean_no_llm_needed")
+        self.assertEqual(res2.tokens_used, 0)
+        self.assertEqual(self.db.get_project(proj.id).last_scanned_commit_sha, "sha-2")
+
+        # 3. Budget exceeded -> budget_exceeded
+        self.db.update_project(proj.id, ProjectUpdate(tokens_used_today=1000))
+        res3 = await self.uc.execute(proj.id, db=self.db, settings=self.settings, gh=gh_clean)
+        self.assertEqual(res3.status, "budget_exceeded")
+
+    async def test_scanner_proposes_task_and_deduplicates(self) -> None:
+        proj = self.db.create_project(
+            ProjectCreate(
+                name="Scanner App",
+                repo_full_name="scan/app",
+                last_scanned_commit_sha="sha-0",
+            )
+        )
+        buggy_files = {
+            "app/worker.py": "def run():\n    try:\n        do_work()\n    except:\n        pass\n"
+        }
+        gh_1 = _FakeGitHubAdapter("sha-1", buggy_files)
+        res1 = await self.uc.execute(proj.id, db=self.db, settings=self.settings, gh=gh_1)
+        self.assertEqual(res1.status, "completed")
+        self.assertEqual(res1.tasks_proposed, 1)
+
+        proposed = self.db.list_tasks(project_id=proj.id, status=TaskStatus.PROPOSED)
+        self.assertEqual(len(proposed), 1)
+        self.assertEqual(proposed[0].source, "scanner")
+
+        # New commit touching same file with same bug -> deduplicated
+        gh_2 = _FakeGitHubAdapter("sha-2", buggy_files)
+        res2 = await self.uc.execute(proj.id, db=self.db, settings=self.settings, gh=gh_2)
+        self.assertEqual(res2.status, "completed")
+        self.assertEqual(res2.tasks_proposed, 0)
+
+    def test_scan_endpoint_route(self) -> None:
+        proj = self.db.create_project(
+            ProjectCreate(
+                name="Endpoint Scan",
+                repo_full_name="NamiraAulia/gopos-app-scan-test",
+            )
+        )
+        res = self.client.post(f"/api/v1/projects/{proj.id}/scan", json={"max_files": 3})
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+        self.assertEqual(body["project_id"], proj.id)
+        self.assertIn(body["status"], ("clean_no_llm_needed", "completed", "no_new_commits"))

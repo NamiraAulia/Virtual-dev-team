@@ -52,8 +52,9 @@ class GitHubAdapter:
     def mock_files(self) -> dict[str, str]:
         return self._REPO_MOCK_FILES.get(self.repo_full_name, self._MOCK_FILES)
 
-    def __init__(self, token: str, repo_full_name: str) -> None:
+    def __init__(self, token: str, repo_full_name: str, read_only_mode: bool = False) -> None:
         self.repo_full_name = repo_full_name
+        self.read_only_mode = read_only_mode
         self._file_cache: dict[str, dict] = {}
         self._offline_mode: bool = False
         self._repo = None
@@ -271,8 +272,8 @@ class GitHubAdapter:
         """
         import re
 
-        # Regex to find typical repo file paths like backend/app/main.py, src/App.tsx, etc.
-        pattern = r"(?:[\w\-.]+/)+[\w\-.]+\.(?:py|tsx|ts|js|jsx|json|html|css|yaml|yml|md|env|sql)"
+        # Regex to find typical repo file paths like backend/app/main.py, src/App.tsx, or root files like package.json
+        pattern = r"(?:[\w\-.]+/)*[\w\-.]+\.(?:py|tsx|ts|js|jsx|json|html|css|yaml|yml|md|env|sql)"
         matches = set(re.findall(pattern, text))
         prefetched: dict[str, str] = {}
 
@@ -374,13 +375,25 @@ class GitHubAdapter:
             logger.error("searchCode unexpected error for query='%s': %s", query, e)
             return [{"message": f"No results found or search failed for '{query}': {str(e)}"}]
 
-    #  PR Pipeline — used after human approval                           
+    #  PR Pipeline — used after human approval (Draft PR on ai-fix/* only)
 
     def create_branch(self, branch_name: str, base: str = "main") -> str:
-        """Disabled in Mode Intip (read-only)."""
-        raise PermissionError(
-            "Read-only mode (Mode Intip): create_branch is disabled."
-        )
+        """Create a new 'ai-fix/*' branch from base (never touches main directly)."""
+        if self.read_only_mode:
+            raise PermissionError("Read-only mode (Mode Intip): create_branch is disabled.")
+        if not branch_name.startswith("ai-fix/"):
+            raise ValueError("Safety guardrail: branch_name must start with 'ai-fix/'.")
+        if self._offline_mode or not self._repo:
+            return branch_name
+
+        base_ref = self._repo.get_branch(base)
+        ref_name = f"refs/heads/{branch_name}"
+        try:
+            self._repo.create_git_ref(ref=ref_name, sha=base_ref.commit.sha)
+        except GithubException as e:
+            if e.status != 422:  # 422 = reference already exists
+                raise
+        return branch_name
 
     def commit_changes(
         self,
@@ -388,16 +401,131 @@ class GitHubAdapter:
         patches: list[PatchAction],
         commit_message: str,
     ) -> str:
-        """Disabled in Mode Intip (read-only)."""
-        raise PermissionError(
-            "Read-only mode (Mode Intip): commit_changes is disabled."
-        )
+        """Commit PatchAction changes onto an 'ai-fix/*' branch."""
+        if self.read_only_mode:
+            raise PermissionError("Read-only mode (Mode Intip): commit_changes is disabled.")
+        if not branch.startswith("ai-fix/"):
+            raise ValueError("Safety guardrail: commits are only allowed on 'ai-fix/*' branches.")
+        if self._offline_mode or not self._repo:
+            return "mock-commit-sha"
 
-    def create_pull_request(self, branch: str, title: str, body: str) -> str:
-        """Disabled in Mode Intip (read-only)."""
-        raise PermissionError(
-            "Read-only mode (Mode Intip): create_pull_request is disabled."
-        )
+        last_sha = ""
+        for action in patches:
+            clean_path = action.file_path.strip().lstrip("/")
+            try:
+                existing = self._repo.get_contents(clean_path, ref=branch)
+                original = base64.b64decode(existing.content).decode("utf-8", errors="replace")
+                updated = self._apply_search_replace(
+                    original, action.search_block, action.replace_block
+                )
+                res = self._repo.update_file(
+                    path=clean_path,
+                    message=commit_message,
+                    content=updated,
+                    sha=existing.sha,
+                    branch=branch,
+                )
+                last_sha = res["commit"].sha
+            except GithubException as e:
+                if e.status == 404 and not action.search_block.strip():
+                    res = self._repo.create_file(
+                        path=clean_path,
+                        message=commit_message,
+                        content=action.replace_block,
+                        branch=branch,
+                    )
+                    last_sha = res["commit"].sha
+                else:
+                    raise
+        return last_sha or "no-changes"
+
+    def create_pull_request(
+        self,
+        branch: str,
+        title: str,
+        body: str,
+        base: str = "main",
+        draft: bool = True,
+    ) -> str:
+        """Open a Draft Pull Request from 'ai-fix/*' into base (never auto-merges)."""
+        if self.read_only_mode:
+            raise PermissionError("Read-only mode (Mode Intip): create_pull_request is disabled.")
+        if not branch.startswith("ai-fix/"):
+            raise ValueError("Safety guardrail: PR head branch must start with 'ai-fix/'.")
+        if self._offline_mode or not self._repo:
+            return f"https://github.com/{self.repo_full_name}/pull/1"
+
+        try:
+            pr = self._repo.create_pull(
+                title=title,
+                body=body,
+                head=branch,
+                base=base,
+                draft=draft,
+            )
+            return pr.html_url
+        except GithubException as e:
+            if e.status == 422:
+                pulls = self._repo.get_pulls(state="open", head=f"{self._repo.owner.login}:{branch}")
+                for existing_pr in pulls:
+                    return existing_pr.html_url
+            raise
+
+    def get_head_commit_sha(self, branch: str = "main") -> str:
+        """Return the latest commit SHA on the target branch (or mock SHA offline)."""
+        if self._offline_mode or not self._repo:
+            return "mock-head-sha"
+        try:
+            return self._repo.get_branch(branch).commit.sha
+        except Exception as e:
+            logger.warning("GitHubAdapter: Failed to fetch HEAD SHA for '%s': %s", branch, e)
+            return "mock-head-sha"
+
+    def get_changed_files_since(
+        self,
+        base_sha: Optional[str],
+        head_sha: str,
+        max_cold_start_files: int = 5,
+    ) -> list[str]:
+        """
+        Return changed file paths between base_sha and head_sha.
+
+        - If base_sha == head_sha: returns [] (0-token fast exit).
+        - If base_sha is None (cold start): returns at most max_cold_start_files
+          prioritized files instead of scanning the entire repo.
+        """
+        if base_sha and base_sha == head_sha:
+            return []
+
+        if self._offline_mode or not self._repo:
+            files = list(self.mock_files.keys())
+            return files[:max_cold_start_files] if not base_sha else files
+
+        if not base_sha:
+            # Cold-start guardrail: inspect only top-level/source entry files
+            try:
+                tree = self._repo.get_git_tree(head_sha, recursive=True)
+                candidates = [
+                    item.path
+                    for item in tree.tree
+                    if item.type == "blob"
+                    and item.path.endswith((".py", ".ts", ".tsx", ".js", ".jsx"))
+                ]
+                return candidates[:max_cold_start_files]
+            except Exception as e:
+                logger.warning("GitHubAdapter: Cold-start tree fetch failed: %s", e)
+                return []
+
+        try:
+            comparison = self._repo.compare(base_sha, head_sha)
+            return [
+                f.filename
+                for f in (comparison.files or [])
+                if getattr(f, "status", "") != "removed"
+            ]
+        except Exception as e:
+            logger.warning("GitHubAdapter: Failed to compare %s..%s: %s", base_sha, head_sha, e)
+            return []
 
     #  Internal helpers                                                  
 

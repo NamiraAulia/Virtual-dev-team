@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from unittest.mock import MagicMock
 from fastapi.testclient import TestClient
 
+from app.config import Settings, get_settings
 from app.domain.patch import PatchAction, PatchRecord, PatchSet
 from app.domain.task import TaskRecord, TaskStatus
 from app.infrastructure.ai.ast_verifier import verify_patch_set
@@ -23,18 +24,111 @@ class TestModeIntipReadOnly(unittest.TestCase):
         app.dependency_overrides.clear()
 
     def test_approve_endpoint_disabled_in_mode_intip(self):
+        ro_settings = get_settings().model_copy(update={"read_only_mode": True})
+        app.dependency_overrides[get_settings] = lambda: ro_settings
         res = client.post("/api/v1/tasks/task-123/approve")
         self.assertEqual(res.status_code, 403)
         self.assertIn("Mode Intip", res.json()["detail"])
 
-    def test_github_adapter_write_methods_raise_permission_error(self):
-        adapter = GitHubAdapter(token="ghp_dummy_offline", repo_full_name="NamiraAulia/gopos-app")
+    def test_approve_endpoint_creates_draft_pr_on_ai_fix_branch(self):
+        now = datetime.now(timezone.utc)
+        task_record = TaskRecord(
+            id="task-draftpr-1",
+            title="Fix UI contrast",
+            description="desc",
+            repo_full_name="NamiraAulia/gopos-app",
+            status=TaskStatus.PATCH_READY,
+            created_at=now,
+            updated_at=now,
+        )
+        self.mock_db.get_task.return_value = task_record
+        self.mock_db.get_patches_by_task.return_value = [
+            PatchRecord(
+                id="p1",
+                task_id="task-draftpr-1",
+                file_path="src/App.tsx",
+                search_block="bg-slate-50",
+                replace_block="bg-white",
+                explanation="Contrast fix",
+                status="pending",
+                created_at=now,
+            )
+        ]
+        self.mock_db.update_task_status.return_value = task_record.model_copy(
+            update={
+                "status": TaskStatus.PR_CREATED,
+                "pr_number": 1,
+                "pr_url": "https://github.com/NamiraAulia/gopos-app/pull/1",
+            }
+        )
+        rw_settings = get_settings().model_copy(
+            update={"read_only_mode": False, "github_personal_access_token": "ghp_dummy_offline"}
+        )
+        app.dependency_overrides[get_settings] = lambda: rw_settings
+
+        res = client.post("/api/v1/tasks/task-draftpr-1/approve")
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+        self.assertEqual(body["task"]["status"], "pr_created")
+        self.assertIn("/pull/1", body["pr_url"])
+
+    def test_approve_endpoint_rejects_fake_pr_when_real_pat_cannot_access_repo(self):
+        now = datetime.now(timezone.utc)
+        task_record = TaskRecord(
+            id="task-draftpr-404",
+            title="Fix button contrast",
+            description="desc",
+            repo_full_name="acme/nonexistent-repo",
+            status=TaskStatus.PATCH_READY,
+            created_at=now,
+            updated_at=now,
+        )
+        self.mock_db.get_task.return_value = task_record
+        self.mock_db.get_patches_by_task.return_value = [
+            PatchRecord(
+                id="p-2",
+                task_id="task-draftpr-404",
+                file_path="src/App.tsx",
+                search_block="bg-slate-50",
+                replace_block="bg-white",
+                explanation="Contrast fix",
+                status="pending",
+                created_at=now,
+            )
+        ]
+        rw_settings = get_settings().model_copy(
+            update={"read_only_mode": False, "github_personal_access_token": "ghp_invalid_or_missing_repo_access"}
+        )
+        app.dependency_overrides[get_settings] = lambda: rw_settings
+
+        res = client.post("/api/v1/tasks/task-draftpr-404/approve")
+        self.assertEqual(res.status_code, 502)
+        self.assertIn("Cannot access GitHub repository", res.json()["detail"])
+
+    def test_github_adapter_write_methods_guardrails(self):
+        ro_adapter = GitHubAdapter(
+            token="ghp_dummy_offline",
+            repo_full_name="NamiraAulia/gopos-app",
+            read_only_mode=True,
+        )
         with self.assertRaises(PermissionError):
-            adapter.create_branch("ai-fix/test")
+            ro_adapter.create_branch("ai-fix/test")
         with self.assertRaises(PermissionError):
-            adapter.commit_changes("ai-fix/test", [], "fix: test")
+            ro_adapter.commit_changes("ai-fix/test", [], "fix: test")
         with self.assertRaises(PermissionError):
-            adapter.create_pull_request("ai-fix/test", "title", "body")
+            ro_adapter.create_pull_request("ai-fix/test", "title", "body")
+
+        rw_adapter = GitHubAdapter(
+            token="ghp_dummy_offline",
+            repo_full_name="NamiraAulia/gopos-app",
+            read_only_mode=False,
+        )
+        with self.assertRaises(ValueError):
+            rw_adapter.create_branch("main")
+        with self.assertRaises(ValueError):
+            rw_adapter.commit_changes("main", [], "unsafe")
+        self.assertEqual(rw_adapter.create_branch("ai-fix/demo"), "ai-fix/demo")
+        self.assertIn("/pull/1", rw_adapter.create_pull_request("ai-fix/demo", "title", "body"))
 
     def test_export_patch_endpoint_returns_unified_diff(self):
         now = datetime.now(timezone.utc)

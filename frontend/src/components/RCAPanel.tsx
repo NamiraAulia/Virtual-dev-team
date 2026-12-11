@@ -37,13 +37,22 @@ export const RCAPanel: React.FC<RCAPanelProps> = ({ task, patches, logs = [] }) 
   const defaultSummaryEn = 'Patch actions generated for review.';
   const defaultSummaryId = 'Aksi patch telah dibuat untuk ditinjau.';
 
-  const summary =
-    task.summary ||
-    patch?.summary ||
-    patch?.explanation ||
-    (task.status === 'patch_ready' || task.status === 'approved' || task.status === 'pr_created'
-      ? (language === 'id' ? defaultSummaryId : defaultSummaryEn)
-      : t.rcaPanel.investigationInProgress);
+  const fallbackByStatus =
+    task.status === 'patch_ready' || task.status === 'approved' || task.status === 'pr_created'
+      ? language === 'id'
+        ? defaultSummaryId
+        : defaultSummaryEn
+      : task.status === 'exploring'
+      ? t.rcaPanel.investigationInProgress
+      : task.status === 'proposed'
+      ? task.description || t.rcaPanel.proposedAwaitingApproval
+      : task.status === 'plan_ready'
+      ? t.rcaPanel.planReadyAwaitingDecision
+      : task.status === 'rejected' || task.status === 'failed'
+      ? t.rcaPanel.executionHalted
+      : t.rcaPanel.pendingAwaitingRun;
+
+  const summary = task.summary || patch?.summary || patch?.explanation || fallbackByStatus;
 
   const vb = task.verification_breakdown;
   const hasRealVerification = Boolean(task.confidence_score != null || vb);
