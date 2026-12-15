@@ -203,6 +203,34 @@ export const KPIModal: React.FC<KPIModalProps> = ({ isOpen, onClose, activeRepo 
                 </div>
               </div>
 
+              {/* Autonomous Level 5 Watchdog Telemetry */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 px-3.5 py-2.5 rounded-xl border border-indigo-200/80 bg-indigo-50/40 text-xs">
+                <div>
+                  <div className="text-[11px] text-slate-500">{t.kpi.autoMergedLabel}</div>
+                  <div className="font-mono font-bold text-slate-900 text-base">
+                    {metrics.auto_merged_count ?? 0}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-slate-500">{t.kpi.healedVerifiedLabel}</div>
+                  <div className="font-mono font-bold text-emerald-700 text-base">
+                    {metrics.healed_verified_count ?? 0}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-slate-500">{t.kpi.autoRolledBackLabel}</div>
+                  <div className="font-mono font-bold text-rose-700 text-base">
+                    {metrics.auto_rolled_back_count ?? 0}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-slate-500">{t.kpi.autoSuccessRateLabel}</div>
+                  <div className="font-mono font-bold text-indigo-700 text-base">
+                    {(metrics.autonomous_success_rate_pct ?? 100).toFixed(1)}%
+                  </div>
+                </div>
+              </div>
+
               {/* Episodic Memory Section */}
               <div className="border border-slate-200 rounded-xl p-4 bg-white">
                 <div className="flex items-center gap-2 mb-3">
@@ -244,7 +272,17 @@ export const KPIModal: React.FC<KPIModalProps> = ({ isOpen, onClose, activeRepo 
                       >
                         <div className="space-y-1">
                           <div className="flex items-center gap-2">
-                            <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 font-mono text-[10px] font-semibold">
+                            <span
+                              className={`px-1.5 py-0.5 rounded font-mono text-[10px] font-semibold ${
+                                mem.source === 'auto_rollback'
+                                  ? 'bg-rose-100 text-rose-800'
+                                  : mem.source === 'prod_verified'
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : mem.source === 'ci_failure'
+                                      ? 'bg-amber-100 text-amber-800'
+                                      : 'bg-indigo-100 text-indigo-800'
+                              }`}
+                            >
                               {mem.source}
                             </span>
                             <span className="text-[11px] font-mono text-slate-500">

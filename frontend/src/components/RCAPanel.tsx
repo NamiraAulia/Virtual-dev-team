@@ -37,13 +37,27 @@ export const RCAPanel: React.FC<RCAPanelProps> = ({ task, patches, logs = [] }) 
   const defaultSummaryEn = 'Patch actions generated for review.';
   const defaultSummaryId = 'Aksi patch telah dibuat untuk ditinjau.';
 
-  const summary =
-    task.summary ||
-    patch?.summary ||
-    patch?.explanation ||
-    (task.status === 'patch_ready' || task.status === 'approved' || task.status === 'pr_created'
-      ? (language === 'id' ? defaultSummaryId : defaultSummaryEn)
-      : t.rcaPanel.investigationInProgress);
+  const fallbackByStatus =
+    task.status === 'patch_ready' ||
+    task.status === 'approved' ||
+    task.status === 'pr_created' ||
+    task.status === 'merged_deploying' ||
+    task.status === 'healed_verified' ||
+    task.status === 'auto_rolled_back'
+      ? language === 'id'
+        ? defaultSummaryId
+        : defaultSummaryEn
+      : task.status === 'exploring'
+      ? t.rcaPanel.investigationInProgress
+      : task.status === 'proposed'
+      ? task.description || t.rcaPanel.proposedAwaitingApproval
+      : task.status === 'plan_ready'
+      ? t.rcaPanel.planReadyAwaitingDecision
+      : task.status === 'rejected' || task.status === 'failed'
+      ? t.rcaPanel.executionHalted
+      : t.rcaPanel.pendingAwaitingRun;
+
+  const summary = task.summary || patch?.summary || patch?.explanation || fallbackByStatus;
 
   const vb = task.verification_breakdown;
   const hasRealVerification = Boolean(task.confidence_score != null || vb);
@@ -71,6 +85,52 @@ export const RCAPanel: React.FC<RCAPanelProps> = ({ task, patches, logs = [] }) 
 
   return (
     <div className="space-y-4">
+      {/* Post-Deploy Autonomous Watchdog Banner */}
+      {(vb?.auto_merge || vb?.auto_rollback || vb?.watchdog_verified) && (
+        <div
+          className={`rounded-xl border p-3.5 text-xs space-y-1.5 ${
+            vb.auto_rollback
+              ? 'bg-rose-50 border-rose-200 text-rose-900'
+              : vb.watchdog_verified
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                : 'bg-sky-50 border-sky-200 text-sky-900'
+          }`}
+        >
+          <div className="font-mono font-bold flex items-center justify-between gap-2">
+            <span>
+              {vb.auto_rollback
+                ? language === 'id'
+                  ? 'AUTO-ROLLBACK WATCHDOG'
+                  : 'WATCHDOG AUTO-ROLLBACK'
+                : vb.watchdog_verified
+                  ? language === 'id'
+                    ? 'PRODUKSI TERVERIFIKASI AMAN'
+                    : 'PRODUCTION VERIFIED SAFE'
+                  : language === 'id'
+                    ? 'AUTO-MERGE • PEMANTAUAN SENTRY AKTIF'
+                    : 'AUTO-MERGED • SENTRY WATCHDOG ACTIVE'}
+            </span>
+            {vb.auto_merge?.merged_sha && (
+              <span className="px-1.5 py-0.5 rounded bg-white/70 border border-current/20 font-mono text-[10px]">
+                sha:{vb.auto_merge.merged_sha.slice(0, 8)}
+              </span>
+            )}
+          </div>
+          {vb.auto_rollback && (
+            <p className="text-[11px] font-mono">
+              Revert SHA: {vb.auto_rollback.revert_sha?.slice(0, 8) || 'N/A'} — {vb.auto_rollback.error_title}
+            </p>
+          )}
+          {vb.watchdog_verified && (
+            <p className="text-[11px] font-mono">
+              {language === 'id'
+                ? `Lolos pemantauan Sentry ${vb.watchdog_verified.window_minutes ?? 20} menit tanpa regresi.`
+                : `Passed ${vb.watchdog_verified.window_minutes ?? 20}m Sentry watch window with zero regressions.`}
+            </p>
+          )}
+        </div>
+      )}
+
       {/* Header Info & Severity Badges */}
       <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs space-y-3">
         <div className="flex items-center justify-between flex-wrap gap-2">

@@ -2,6 +2,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 from datetime import datetime, timezone, timedelta
 from fastapi.testclient import TestClient
+from tests._auth_helper import auth_headers
 
 from app.main import app
 from app.domain.task import TaskRecord, TaskStatus
@@ -10,7 +11,7 @@ from app.presentation.api_v1.tasks import get_db as get_tasks_db
 from app.presentation.api_v1.digest import get_db as get_digest_db
 from app.use_cases.morning_digest import morning_digest_service
 
-client = TestClient(app)
+client = TestClient(app, headers=auth_headers())
 
 
 class TestPhase3MultiRole(unittest.IsolatedAsyncioTestCase):

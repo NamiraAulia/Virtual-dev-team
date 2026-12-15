@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import {
   LayoutDashboard,
   Users,
@@ -9,8 +9,13 @@ import {
   Sparkles,
   ChevronDown,
   Building2,
+  FolderGit2,
+  Radar,
+  Plus,
+  Loader2,
 } from "lucide-react";
 import { useLanguage } from "../context/LanguageContext";
+import type { Project, ProjectCreateInput } from "../types";
 
 export type SidebarTab = "dashboard" | "office" | "team" | "logs" | "prs";
 
@@ -20,6 +25,12 @@ interface SidebarProps {
   isBackendConnected: boolean;
   selectedModel?: string;
   onModelChange: (modelId: string) => void;
+  projects?: Project[];
+  selectedProjectId?: string | null;
+  onProjectChange?: (projectId: string | null) => void;
+  onScanProject?: (projectId: string) => void;
+  isScanningProject?: boolean;
+  onCreateProject?: (payload: ProjectCreateInput) => Promise<void>;
 }
 
 import { AVAILABLE_MODELS } from "../constants/models";
@@ -30,8 +41,65 @@ export const Sidebar: React.FC<SidebarProps> = ({
   isBackendConnected,
   selectedModel = "gemini-flash-latest",
   onModelChange,
+  projects = [],
+  selectedProjectId = null,
+  onProjectChange,
+  onScanProject,
+  isScanningProject = false,
+  onCreateProject,
 }) => {
   const { t } = useLanguage();
+  const [showAddProject, setShowAddProject] = useState(false);
+  const [newProjName, setNewProjName] = useState("");
+  const [newProjRepo, setNewProjRepo] = useState("");
+  const [isCreatingProj, setIsCreatingProj] = useState(false);
+  const [projError, setProjError] = useState<string | null>(null);
+
+  const normalizeRepoFullName = (raw: string): string => {
+    let cleaned = raw.trim();
+    for (const prefix of ["https://github.com/", "http://github.com/", "github.com/"]) {
+      if (cleaned.toLowerCase().startsWith(prefix)) {
+        cleaned = cleaned.slice(prefix.length);
+        break;
+      }
+    }
+    cleaned = cleaned.replace(/^\/+|\/+$/g, "");
+    if (cleaned.endsWith(".git")) {
+      cleaned = cleaned.slice(0, -4);
+    }
+    const parts = cleaned.split("/").filter(Boolean);
+    return parts.length >= 2 ? `${parts[0]}/${parts[1]}` : cleaned;
+  };
+
+  const activeProject = projects.find((p) => p.id === selectedProjectId) || null;
+  const tokenPercent = activeProject
+    ? Math.min(100, Math.round((activeProject.tokens_used_today / Math.max(1, activeProject.daily_token_limit)) * 100))
+    : 0;
+
+  const handleCreateSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const normalizedRepo = normalizeRepoFullName(newProjRepo);
+    if (!onCreateProject || !newProjName.trim() || !/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(normalizedRepo)) {
+      setProjError("Format repo harus 'owner/repo' (contoh: NamiraAulia/gopos-app)");
+      return;
+    }
+    setProjError(null);
+    setIsCreatingProj(true);
+    try {
+      await onCreateProject({
+        name: newProjName.trim(),
+        repo_full_name: normalizedRepo,
+      });
+      setNewProjName("");
+      setNewProjRepo("");
+      setShowAddProject(false);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Gagal menyimpan project";
+      setProjError(msg);
+    } finally {
+      setIsCreatingProj(false);
+    }
+  };
 
   const navItems = [
     {
@@ -78,6 +146,112 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
           </div>
         </div>
+
+        {/* Project Workspace Isolation Switcher */}
+        {onProjectChange && (
+          <div className="p-3 border-b border-slate-800/80 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-mono font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                <FolderGit2 className="w-3 h-3 text-indigo-400" />
+                {t.sidebar.projectWorkspace}
+              </span>
+              {onCreateProject && (
+                <button
+                  onClick={() => setShowAddProject((prev) => !prev)}
+                  className="text-[10px] font-mono font-semibold text-indigo-400 hover:text-indigo-300 cursor-pointer flex items-center gap-0.5"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>{t.sidebar.addProjectBtn.replace("+ ", "")}</span>
+                </button>
+              )}
+            </div>
+
+            <div className="relative">
+              <select
+                value={selectedProjectId || ""}
+                onChange={(e) => onProjectChange(e.target.value || null)}
+                className="w-full appearance-none bg-slate-950 border border-slate-800 hover:border-slate-700 rounded-lg px-2.5 py-1.5 pr-7 text-[11px] font-mono text-slate-200 focus:outline-none focus:border-indigo-500 cursor-pointer"
+              >
+                <option value="">{t.sidebar.allProjects}</option>
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} ({p.repo_full_name})
+                  </option>
+                ))}
+              </select>
+              <ChevronDown className="w-3.5 h-3.5 text-slate-500 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+            </div>
+
+            {activeProject && (
+              <div className="space-y-1.5 pt-0.5">
+                <div className="flex items-center justify-between text-[10px] font-mono text-slate-400">
+                  <span>{t.sidebar.tokenBudgetLabel}</span>
+                  <span>
+                    {activeProject.tokens_used_today}/{activeProject.daily_token_limit}
+                  </span>
+                </div>
+                <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                  <div
+                    className={`h-full transition-all ${
+                      tokenPercent >= 90 ? "bg-rose-500" : "bg-indigo-500"
+                    }`}
+                    style={{ width: `${tokenPercent}%` }}
+                  />
+                </div>
+                {onScanProject && (
+                  <button
+                    onClick={() => onScanProject(activeProject.id)}
+                    disabled={isScanningProject}
+                    className="w-full mt-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/40 text-indigo-300 text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    {isScanningProject ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Radar className="w-3.5 h-3.5" />
+                    )}
+                    <span>
+                      {isScanningProject ? t.sidebar.scanningRepoBtn : t.sidebar.scanRepoBtn}
+                    </span>
+                  </button>
+                )}
+              </div>
+            )}
+
+            {showAddProject && onCreateProject && (
+              <form onSubmit={handleCreateSubmit} className="space-y-1.5 pt-1 bg-slate-950/70 p-2 rounded-lg border border-slate-800">
+                <input
+                  type="text"
+                  value={newProjName}
+                  onChange={(e) => setNewProjName(e.target.value)}
+                  placeholder={t.sidebar.projectNamePlaceholder}
+                  className="w-full px-2 py-1 text-[11px] bg-slate-900 border border-slate-700 rounded text-slate-200 focus:outline-none focus:border-indigo-500"
+                />
+                <input
+                  type="text"
+                  value={newProjRepo}
+                  onChange={(e) => {
+                    setNewProjRepo(e.target.value);
+                    if (projError) setProjError(null);
+                  }}
+                  placeholder={t.sidebar.repoPlaceholder}
+                  className="w-full px-2 py-1 text-[11px] bg-slate-900 border border-slate-700 rounded text-slate-200 focus:outline-none focus:border-indigo-500"
+                />
+                {projError && (
+                  <p className="text-[10px] text-rose-400 font-mono leading-tight">
+                    {projError}
+                  </p>
+                )}
+                <button
+                  type="submit"
+                  disabled={isCreatingProj || !newProjName.trim() || !newProjRepo.includes("/")}
+                  className="w-full py-1 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  {t.common.save}
+                </button>
+              </form>
+            )}
+          </div>
+        )}
 
         {/* Navigation Menu */}
         <nav className="p-3 space-y-1.5">

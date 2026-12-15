@@ -101,7 +101,13 @@ function deriveActiveOfficeState(
     };
   }
 
-  if (status === 'patch_ready' || status === 'approved' || status === 'pr_created') {
+  if (
+    status === 'patch_ready' ||
+    status === 'approved' ||
+    status === 'pr_created' ||
+    status === 'merged_deploying' ||
+    status === 'healed_verified'
+  ) {
     return {
       activeRole: 'reviewer',
       activeZone: 'qa',

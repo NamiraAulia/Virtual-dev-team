@@ -33,102 +33,25 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({ patches }) => {
   });
 
   if (allActions.length === 0) {
-    // Provide a rich default mock diff if no patch has been generated yet
     return (
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs">
         <div className="p-4 border-b border-slate-200 flex items-center justify-between bg-slate-50/70">
           <div className="flex items-center gap-2">
-            <FileCode className="w-4 h-4 text-indigo-600" />
-            <span className="text-xs font-mono font-bold text-slate-800">
-              auth-controller.ts
-            </span>
-            <span className="text-[10px] font-mono font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200">
-              +12
-            </span>
-            <span className="text-[10px] font-mono font-bold text-rose-700 bg-rose-50 px-1.5 py-0.5 rounded border border-rose-200">
-              -4
+            <FileCode className="w-4 h-4 text-slate-400" />
+            <span className="text-xs font-mono font-bold text-slate-700">
+              {t.diffViewer.noPatchTitle}
             </span>
           </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => setIsSplitView(false)}
-              className={`px-2 py-1 rounded text-xs font-mono transition-all cursor-pointer ${
-                !isSplitView
-                  ? 'bg-indigo-50 text-indigo-700 font-bold border border-indigo-200'
-                  : 'text-slate-500 hover:text-slate-900'
-              }`}
-            >
-              {t.diffViewer.unified}
-            </button>
-            <button
-              onClick={() => setIsSplitView(true)}
-              className={`px-2 py-1 rounded text-xs font-mono transition-all cursor-pointer ${
-                isSplitView
-                  ? 'bg-indigo-50 text-indigo-700 font-bold border border-indigo-200'
-                  : 'text-slate-500 hover:text-slate-900'
-              }`}
-            >
-              {t.diffViewer.splitView}
-            </button>
-          </div>
+          <span className="text-[10px] font-mono text-slate-400">0 patch</span>
         </div>
-
-        {/* Diff Subheader */}
-        <div className="px-4 py-2 bg-slate-100/70 border-b border-slate-200 flex items-center justify-between text-[11px] font-mono text-slate-600">
-          <span className="flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-rose-500" />
-            {t.diffViewer.headMock}
-          </span>
-          <span className="flex items-center gap-1.5 font-bold text-indigo-700">
-            <span className="w-2 h-2 rounded-full bg-emerald-500" />
-            {t.diffViewer.aiSynthesizedPatch}
-            <span className="text-[9px] bg-indigo-100 text-indigo-800 px-1 rounded uppercase">
-              {t.diffViewer.astVerified}
-            </span>
-          </span>
-        </div>
-
-        {/* Diff Content */}
-        <div className="diff-viewer-wrapper overflow-x-auto">
-          <ReactDiffViewer
-            oldValue={`export async function refreshToken(req, res) {\n  const logger = req.app.get("logger");\n  logger.info("Attempting session renewal");\n  const token = req.user.session.token;\n  const refreshed = await verifyJwt(token);\n  return res.json({ token: refreshed });\n}`}
-            newValue={`export async function refreshToken(req, res) {\n  const logger = req.app.get("logger");\n  logger.info("Attempting session renewal");\n  const session = req.user?.session;\n  if (!session?.token) {\n    logger.warn("Null session detected during refresh");\n    return res.status(401).json({\n      error: "UNAUTHENTICATED",\n      message: "Session expired or invalid"\n    });\n  }\n  const refreshed = await verifyJwt(session.token);\n  return res.json({ token: refreshed });\n}`}
-            splitView={isSplitView}
-            useDarkTheme={false}
-            compareMethod={DiffMethod.WORDS}
-            styles={{
-              variables: {
-                light: {
-                  diffViewerBackground: '#ffffff',
-                  diffViewerColor: '#1e293b',
-                  addedBackground: '#e6ffec',
-                  addedColor: '#1a7f37',
-                  removedBackground: '#ffebe9',
-                  removedColor: '#cf222e',
-                  wordAddedBackground: '#abf2bc',
-                  wordRemovedBackground: '#ffc1c0',
-                  addedGutterBackground: '#ccffd8',
-                  removedGutterBackground: '#ffd7d5',
-                  gutterBackground: '#f6f8fa',
-                  gutterBackgroundDark: '#f1f5f9',
-                  highlightBackground: '#fffbdd',
-                  highlightGutterBackground: '#fff5b1',
-                },
-              },
-              line: {
-                fontSize: '12px',
-                lineHeight: '20px',
-                fontFamily: 'JetBrains Mono, Fira Code, monospace',
-              },
-            }}
-          />
-        </div>
-
-        {/* Real Patch Summary Strip */}
-        <div className="p-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between flex-wrap gap-2 text-xs font-mono text-slate-600">
-          <span>{allActions.length} patch</span>
-          <span>{allActions[0]?.file_path ?? '—'}</span>
+        <div className="p-8 text-center">
+          <FileCode className="w-8 h-8 text-slate-300 mx-auto mb-2.5" />
+          <p className="text-xs font-medium text-slate-700 mb-1">
+            {t.diffViewer.noPatchTitle}
+          </p>
+          <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
+            {t.diffViewer.noPatchDesc}
+          </p>
         </div>
       </div>
     );

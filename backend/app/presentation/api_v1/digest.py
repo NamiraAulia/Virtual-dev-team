@@ -39,6 +39,7 @@ async def get_morning_digest(
     language: str = "id",
     db: SupabaseClient = Depends(get_db),
     settings: Settings = Depends(get_settings),
+    _authorized: bool = Depends(verify_api_key),
 ) -> MorningDigest:
     """Compute and retrieve today's Morning Digest."""
     return await morning_digest_service.generate_digest(

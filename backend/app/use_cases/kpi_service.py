@@ -47,6 +47,10 @@ class KPIMetrics(BaseModel):
     ci_self_heal_events: int
     pr_review_events: int
     episodic_memories_count: int
+    auto_merged_count: int = 0
+    healed_verified_count: int = 0
+    auto_rolled_back_count: int = 0
+    autonomous_success_rate_pct: float = 100.0
 
 
 class KPISummaryResponse(BaseModel):
@@ -64,11 +68,20 @@ class KPIService:
         tasks = db.list_tasks()
         memories = db.list_episodic_memories(limit=25)
 
-        accepted_statuses = {TaskStatus.APPROVED, TaskStatus.PATCH_READY, TaskStatus.PR_CREATED}
-        decided_statuses = accepted_statuses | {TaskStatus.REJECTED}
+        accepted_statuses = {
+            TaskStatus.APPROVED,
+            TaskStatus.PATCH_READY,
+            TaskStatus.PR_CREATED,
+            TaskStatus.MERGED_DEPLOYING,
+            TaskStatus.HEALED_VERIFIED,
+        }
+        decided_statuses = accepted_statuses | {TaskStatus.REJECTED, TaskStatus.AUTO_ROLLED_BACK}
 
         accepted_count = 0
         rejected_count = 0
+        auto_merged_count = 0
+        healed_verified_count = 0
+        auto_rolled_back_count = 0
         turnaround_minutes_list: list[float] = []
 
         total_prompt = 0
@@ -82,6 +95,15 @@ class KPIService:
                 accepted_count += 1
             elif t.status == TaskStatus.REJECTED:
                 rejected_count += 1
+            elif t.status == TaskStatus.AUTO_ROLLED_BACK:
+                auto_rolled_back_count += 1
+
+            if t.status == TaskStatus.HEALED_VERIFIED:
+                healed_verified_count += 1
+
+            vb = t.verification_breakdown if isinstance(t.verification_breakdown, dict) else {}
+            if isinstance(vb.get("auto_merge"), dict) and vb["auto_merge"].get("merged_sha"):
+                auto_merged_count += 1
 
             if t.status in decided_statuses and t.created_at and t.updated_at:
                 delta_min = max(0.0, (t.updated_at - t.created_at).total_seconds() / 60.0)
@@ -104,9 +126,15 @@ class KPIService:
                 elif log.tool_name == "github_pr_review":
                     pr_review_events += 1
 
-        decided_count = accepted_count + rejected_count
+        decided_count = accepted_count + rejected_count + auto_rolled_back_count
         acceptance_rate = (
             round((accepted_count / decided_count) * 100.0, 1) if decided_count > 0 else 100.0
+        )
+        autonomous_outcomes = healed_verified_count + auto_rolled_back_count
+        autonomous_success_rate = (
+            round((healed_verified_count / autonomous_outcomes) * 100.0, 1)
+            if autonomous_outcomes > 0
+            else 100.0
         )
         avg_turnaround = (
             round(sum(turnaround_minutes_list) / len(turnaround_minutes_list), 2)
@@ -136,6 +164,10 @@ class KPIService:
             ci_self_heal_events=ci_events,
             pr_review_events=pr_review_events,
             episodic_memories_count=len(memories),
+            auto_merged_count=auto_merged_count,
+            healed_verified_count=healed_verified_count,
+            auto_rolled_back_count=auto_rolled_back_count,
+            autonomous_success_rate_pct=autonomous_success_rate,
         )
 
         return KPISummaryResponse(

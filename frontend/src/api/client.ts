@@ -1,4 +1,8 @@
 import axios from "axios";
+import {
+  getSyncAccessToken,
+  getValidAccessToken,
+} from "../infrastructure/auth/supabaseAuth";
 import type {
   Task,
   TaskDetail,
@@ -9,6 +13,10 @@ import type {
   MorningDigest,
   KPISummaryResponse,
   EpisodicMemoryRecord,
+  Project,
+  ProjectCreateInput,
+  ScanResult,
+  AgentStateRecord,
 } from "../types";
 
 export const API_BASE_URL =
@@ -25,10 +33,120 @@ export const apiClient = axios.create({
   timeout: 120000, // 2 minutes default timeout
 });
 
+apiClient.interceptors.request.use(async (config) => {
+  const token = await getValidAccessToken();
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`;
+  }
+  return config;
+});
+
+apiClient.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    const status = error?.response?.status;
+    const url: string = error?.config?.url || "";
+    if (
+      status === 401 &&
+      typeof window !== "undefined" &&
+      !url.includes("/auth/me") &&
+      !url.includes("/auth/config")
+    ) {
+      window.dispatchEvent(new CustomEvent("patchops:unauthorized"));
+    }
+    return Promise.reject(error);
+  },
+);
+
+export interface AuthConfigResponse {
+  login_required: boolean;
+  supabase_login_enabled: boolean;
+  api_key_enabled: boolean;
+}
+
+export interface WhoAmIResponse {
+  kind: "owner" | "api_key" | "cron" | "dev";
+  subject: string;
+  user_id?: string | null;
+}
+
+export interface SafetyStatusResponse {
+  autonomous_mode: boolean;
+  autonomous_auto_merge: boolean;
+  kill_switch_engaged: boolean;
+  env_kill_switch: boolean;
+  runtime_kill_switch: boolean;
+  kill_switch_source?: string | null;
+  updated_by?: string | null;
+  reason?: string | null;
+  updated_at?: string | null;
+  daily_tokens: number;
+  daily_cost_usd: number;
+  daily_budget_usd: number;
+  budget_tripped: boolean;
+  task_max_tokens: number;
+  max_loop_cycles: number;
+}
+
 export const api = {
-  // Fetch all tasks
-  getTasks: async (): Promise<Task[]> => {
-    const response = await apiClient.get<Task[]>("/tasks");
+  // Fetch tasks (optionally scoped by project_id)
+  getTasks: async (projectId?: string | null): Promise<Task[]> => {
+    const query = projectId
+      ? `?project_id=${encodeURIComponent(projectId)}`
+      : "";
+    const response = await apiClient.get<Task[]>(`/tasks${query}`);
+    return response.data;
+  },
+
+  // Multi-Project Workspace API
+  getProjects: async (): Promise<Project[]> => {
+    const response = await apiClient.get<Project[]>("/projects");
+    return response.data;
+  },
+
+  createProject: async (payload: ProjectCreateInput): Promise<Project> => {
+    const response = await apiClient.post<Project>("/projects", payload);
+    return response.data;
+  },
+
+  scanProject: async (
+    projectId: string,
+    language: string = "id",
+  ): Promise<ScanResult> => {
+    const response = await apiClient.post<ScanResult>(
+      `/projects/${projectId}/scan`,
+      { max_files: 10, language },
+    );
+    return response.data;
+  },
+
+  getProjectAgentStates: async (
+    projectId: string,
+  ): Promise<AgentStateRecord[]> => {
+    const response = await apiClient.get<AgentStateRecord[]>(
+      `/projects/${projectId}/agent-states`,
+    );
+    return response.data;
+  },
+
+  // Human-in-the-loop gate for scanner-proposed tasks
+  approveProposedTask: async (taskId: string): Promise<Task> => {
+    const response = await apiClient.post<Task>(
+      `/tasks/${taskId}/approve-proposed`,
+    );
+    return response.data;
+  },
+
+  rejectProposedTask: async (
+    taskId: string,
+    reason?: string,
+  ): Promise<Task> => {
+    const response = await apiClient.post<Task>(
+      `/tasks/${taskId}/reject-proposed`,
+      {
+        reason,
+      },
+    );
     return response.data;
   },
 
@@ -56,6 +174,17 @@ export const api = {
       {
         timeout: 180000,
       },
+    );
+    return response.data;
+  },
+
+  // Approve patch & open Draft Pull Request on ai-fix/* branch
+  approveTask: async (
+    taskId: string,
+    language: string = "id",
+  ): Promise<{ task: Task; pr_url: string }> => {
+    const response = await apiClient.post<{ task: Task; pr_url: string }>(
+      `/tasks/${taskId}/approve?language=${encodeURIComponent(language)}`,
     );
     return response.data;
   },
@@ -107,7 +236,9 @@ export const api = {
 
   // Get SSE stream URL for real-time task logs
   getTaskStreamUrl: (taskId: string): string => {
-    return `${API_BASE_URL}/tasks/${taskId}/stream`;
+    const token = getSyncAccessToken();
+    const qs = token ? `?access_token=${encodeURIComponent(token)}` : "";
+    return `${API_BASE_URL}/tasks/${taskId}/stream${qs}`;
   },
 
   // Health check
@@ -136,9 +267,11 @@ export const api = {
   generatePlan: async (
     taskId: string,
     language: string = "id",
+    model?: string,
   ): Promise<StandardPlan> => {
+    const modelParam = model ? `&model=${encodeURIComponent(model)}` : "";
     const response = await apiClient.post<StandardPlan>(
-      `/tasks/${taskId}/plan/generate?language=${encodeURIComponent(language)}`,
+      `/tasks/${taskId}/plan/generate?language=${encodeURIComponent(language)}${modelParam}`,
     );
     return response.data;
   },
@@ -217,5 +350,31 @@ export const api = {
 
   deleteEpisodicMemory: async (memoryId: string): Promise<void> => {
     await apiClient.delete(`/kpi/memories/${encodeURIComponent(memoryId)}`);
+  },
+
+  getAuthConfig: async (): Promise<AuthConfigResponse> => {
+    const response = await apiClient.get<AuthConfigResponse>("/auth/config");
+    return response.data;
+  },
+
+  getWhoAmI: async (): Promise<WhoAmIResponse> => {
+    const response = await apiClient.get<WhoAmIResponse>("/auth/me");
+    return response.data;
+  },
+
+  getSafetyStatus: async (): Promise<SafetyStatusResponse> => {
+    const response = await apiClient.get<SafetyStatusResponse>("/safety/status");
+    return response.data;
+  },
+
+  toggleKillSwitch: async (
+    engaged: boolean,
+    reason?: string,
+  ): Promise<SafetyStatusResponse> => {
+    const response = await apiClient.post<SafetyStatusResponse>(
+      "/safety/kill-switch",
+      { engaged, reason },
+    );
+    return response.data;
   },
 };

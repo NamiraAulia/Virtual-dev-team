@@ -1,9 +1,14 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Plus,
   FolderGit2,
   Languages,
+  LogOut,
+  OctagonAlert,
+  ShieldCheck,
 } from 'lucide-react';
+import { api, type SafetyStatusResponse } from '../api/client';
+import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 
 interface HeaderProps {
@@ -24,6 +29,41 @@ export const Header: React.FC<HeaderProps> = ({
   activeRepo = 'gopos-app',
 }) => {
   const { language, setLanguage, t } = useLanguage();
+  const { config, principal, signOut } = useAuth();
+  const [safety, setSafety] = useState<SafetyStatusResponse | null>(null);
+  const [togglingSafety, setTogglingSafety] = useState(false);
+
+  useEffect(() => {
+    if (!isBackendConnected) return;
+    let active = true;
+    api
+      .getSafetyStatus()
+      .then((res) => {
+        if (active) setSafety(res);
+      })
+      .catch(() => {
+        // Ignore when backend or auth not ready
+      });
+    return () => {
+      active = false;
+    };
+  }, [isBackendConnected, principal]);
+
+  const handleToggleKillSwitch = async () => {
+    if (!safety || safety.env_kill_switch || togglingSafety) return;
+    setTogglingSafety(true);
+    try {
+      const next = await api.toggleKillSwitch(
+        !safety.runtime_kill_switch,
+        !safety.runtime_kill_switch ? 'Manual emergency stop from Header UI' : undefined,
+      );
+      setSafety(next);
+    } catch {
+      // Ignore transient errors
+    } finally {
+      setTogglingSafety(false);
+    }
+  };
 
   return (
     <header className="bg-white border-b border-slate-200 px-6 py-3 flex items-center justify-between sticky top-0 z-20 shadow-xs">
@@ -48,6 +88,52 @@ export const Header: React.FC<HeaderProps> = ({
           </span>
           <span className="text-emerald-600 text-[11px]">(24ms)</span>
         </div>
+
+        {safety && (
+          <button
+            type="button"
+            disabled={safety.env_kill_switch || togglingSafety}
+            onClick={() => void handleToggleKillSwitch()}
+            title={
+              safety.env_kill_switch
+                ? t.safety.envLockedHint
+                : safety.kill_switch_engaged
+                  ? t.safety.clickToRelease
+                  : `${t.safety.clickToEngage} ($${safety.daily_cost_usd.toFixed(4)} / $${safety.daily_budget_usd.toFixed(2)})`
+            }
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-mono font-bold transition-all cursor-pointer disabled:cursor-not-allowed ${
+              safety.kill_switch_engaged
+                ? 'bg-rose-600 text-white border-rose-700 shadow-xs'
+                : safety.budget_tripped
+                  ? 'bg-amber-100 text-amber-900 border-amber-300'
+                  : safety.autonomous_mode
+                    ? 'bg-emerald-50 hover:bg-rose-50 text-emerald-800 hover:text-rose-700 border-emerald-300'
+                    : 'bg-slate-100 hover:bg-rose-50 text-slate-700 hover:text-rose-700 border-slate-200'
+            }`}
+          >
+            <OctagonAlert className="w-3.5 h-3.5" />
+            <span>
+              {safety.kill_switch_engaged
+                ? t.safety.haltedLabel
+                : safety.budget_tripped
+                  ? t.safety.budgetTrippedLabel
+                  : safety.autonomous_mode
+                    ? t.safety.autoActiveLabel
+                    : t.safety.guardedLabel}
+            </span>
+          </button>
+        )}
+
+        {safety &&
+          safety.autonomous_mode &&
+          safety.autonomous_auto_merge &&
+          !safety.kill_switch_engaged &&
+          !safety.budget_tripped && (
+            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-800 text-[11px] font-mono font-bold">
+              <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 animate-pulse" />
+              {t.safety.autoMergeActiveLabel}
+            </span>
+          )}
       </div>
 
       {/* Right: Sentry Webhook, Morning Digest, Language Switcher, & New Task Button */}
@@ -120,6 +206,23 @@ export const Header: React.FC<HeaderProps> = ({
             {t.header.ctrlShortcut}
           </kbd>
         </button>
+
+        {config?.login_required && principal && (
+          <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200 text-xs font-mono text-slate-700">
+            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+            <span className="max-w-[140px] truncate" title={principal.subject}>
+              {principal.kind === 'owner' ? principal.subject : t.auth.apiKeyBadge}
+            </span>
+            <button
+              type="button"
+              onClick={() => void signOut()}
+              className="ml-1 text-slate-500 hover:text-rose-600 transition-colors cursor-pointer"
+              title={t.auth.signOut}
+            >
+              <LogOut className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
       </div>
     </header>
   );

@@ -2,6 +2,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 from datetime import datetime, timezone
 from fastapi.testclient import TestClient
+from tests._auth_helper import auth_headers
 
 from app.main import app
 from app.domain.task import TaskRecord, TaskStatus
@@ -9,7 +10,7 @@ from app.domain.plan import StandardPlan, PlanOption, ImpactAssessment
 from app.presentation.api_v1.tasks import get_db as get_tasks_db
 from app.presentation.api_v1.webhooks.github import get_db as get_github_db
 
-client = TestClient(app)
+client = TestClient(app, headers=auth_headers())
 
 
 class TestPhase2PlanFirst(unittest.IsolatedAsyncioTestCase):

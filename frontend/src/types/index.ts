@@ -1,10 +1,14 @@
 export type TaskStatus =
+  | 'proposed'
   | 'pending'
   | 'exploring'
   | 'plan_ready'
   | 'patch_ready'
   | 'approved'
   | 'pr_created'
+  | 'merged_deploying'
+  | 'healed_verified'
+  | 'auto_rolled_back'
   | 'rejected'
   | 'failed';
 
@@ -30,6 +34,26 @@ export interface VerificationBreakdown {
   checks_total: number;
   error_message?: string | null;
   qa_review?: QAReviewReport | null;
+  auto_merge?: {
+    merged_sha?: string;
+    branch?: string;
+    check_name?: string;
+    pr_number?: number;
+    merged_at?: string;
+  } | null;
+  auto_rollback?: {
+    reverted_sha?: string;
+    revert_sha?: string;
+    error_title?: string;
+    culprit?: string;
+    match_reason?: string;
+    rolled_back_at?: string;
+  } | null;
+  watchdog_verified?: {
+    verified_at?: string;
+    window_minutes?: number;
+    merged_sha?: string;
+  } | null;
 }
 
 export interface Task {
@@ -37,6 +61,9 @@ export interface Task {
   title: string;
   description: string;
   repo_full_name: string;
+  project_id?: string | null;
+  source?: string;
+  fingerprint?: string | null;
   status: TaskStatus;
   pr_number?: number | string | null;
   pr_url?: string | null;
@@ -90,6 +117,50 @@ export interface TaskCreateInput {
   title: string;
   description: string;
   repo_full_name: string;
+  project_id?: string;
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  repo_full_name: string;
+  default_branch: string;
+  last_scanned_commit_sha?: string | null;
+  daily_token_limit: number;
+  tokens_used_today: number;
+  max_proposed_tasks: number;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProjectCreateInput {
+  name: string;
+  repo_full_name: string;
+  default_branch?: string;
+  last_scanned_commit_sha?: string;
+  daily_token_limit?: number;
+}
+
+export interface ScanResult {
+  project_id: string;
+  status: string;
+  head_commit_sha?: string | null;
+  files_scanned: number;
+  static_signals_found: number;
+  tasks_proposed: number;
+  tokens_used: number;
+  proposed_task_ids: string[];
+  message: string;
+}
+
+export interface AgentStateRecord {
+  project_id: string;
+  role: string;
+  status: string;
+  current_task_id?: string | null;
+  message?: string | null;
+  updated_at: string;
 }
 
 export interface ApproveResponse {
@@ -186,6 +257,10 @@ export interface KPIMetrics {
   ci_self_heal_events: number;
   pr_review_events: number;
   episodic_memories_count: number;
+  auto_merged_count?: number;
+  healed_verified_count?: number;
+  auto_rolled_back_count?: number;
+  autonomous_success_rate_pct?: number;
 }
 
 export interface KPISummaryResponse {

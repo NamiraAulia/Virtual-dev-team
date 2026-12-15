@@ -194,5 +194,56 @@ class NotificationService:
             webhook_url=webhook_url,
         )
 
+    async def send_auto_rollback_alert(
+        self,
+        task_id: str,
+        title: str,
+        repo_full_name: str,
+        revert_sha: str,
+        error_title: str,
+        webhook_url: Optional[str] = None,
+    ) -> bool:
+        """Send an urgent Discord alert when PostDeployWatchdog auto-reverts a merge."""
+        return await self.send_discord_embed(
+            title=f"Auto-Rollback Triggered: {title}",
+            description=(
+                "Sentry mendeteksi regresi dalam jendela pemantauan pasca-merge.\n"
+                "Perubahan telah di-revert otomatis ke commit aman sebelumnya."
+            ),
+            color=COLOR_RED,
+            fields=[
+                {"name": "Repo", "value": f"`{repo_full_name}`", "inline": True},
+                {"name": "Revert SHA", "value": f"`{revert_sha[:10] if revert_sha else 'N/A'}`", "inline": True},
+                {"name": "Sentry Error", "value": _truncate(error_title, 256), "inline": False},
+                {"name": "Task ID", "value": f"`{task_id}`", "inline": False},
+            ],
+            webhook_url=webhook_url,
+        )
+
+    async def send_healed_verified_alert(
+        self,
+        task_id: str,
+        title: str,
+        repo_full_name: str,
+        merged_sha: str,
+        window_minutes: int,
+        webhook_url: Optional[str] = None,
+    ) -> bool:
+        """Send a Discord confirmation when a merged task passes the post-deploy watch window."""
+        return await self.send_discord_embed(
+            title=f"Healed & Verified: {title}",
+            description=(
+                f"Tidak ada regresi Sentry selama {window_minutes} menit pasca-merge.\n"
+                "Perbaikan dinyatakan aman di produksi."
+            ),
+            color=COLOR_GREEN,
+            fields=[
+                {"name": "Repo", "value": f"`{repo_full_name}`", "inline": True},
+                {"name": "Merged SHA", "value": f"`{merged_sha[:10] if merged_sha else 'N/A'}`", "inline": True},
+                {"name": "Task ID", "value": f"`{task_id}`", "inline": False},
+            ],
+            webhook_url=webhook_url,
+        )
+
 
 notifier = NotificationService()

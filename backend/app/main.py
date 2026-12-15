@@ -6,6 +6,7 @@ Autonomous AI Virtual Dev Team — Backend Entry Point.
 FastAPI application with CORS, API routes, Sentry error monitoring, and health check.
 """
 
+import asyncio
 from contextlib import asynccontextmanager
 import logging
 import os
@@ -20,9 +21,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import get_settings
 from app.infrastructure.database.supabase_client import SupabaseClient
 from app.infrastructure.queue.task_queue import task_queue
+from app.presentation.api_v1.auth import router as auth_router
 from app.presentation.api_v1.digest import router as digest_router
 from app.presentation.api_v1.kpi import router as kpi_router
+from app.presentation.api_v1.projects import router as projects_router
+from app.presentation.api_v1.safety import router as safety_router
 from app.presentation.api_v1.tasks import plan_generator_use_case, router as tasks_router
+from app.use_cases.autonomous_decision import autonomous_decision_service
+from app.use_cases.post_deploy_watchdog import post_deploy_watchdog
 from app.presentation.api_v1.webhooks.github import router as github_router
 from app.presentation.api_v1.webhooks.sentry import router as sentry_router
 
@@ -51,19 +57,48 @@ async def _process_queued_task(task_id: str) -> None:
     """Process a queued task via PlanGeneratorUseCase (Detective & PM first)."""
     cfg = get_settings()
     db = SupabaseClient(url=cfg.supabase_url, key=cfg.supabase_service_role_key)
-    await plan_generator_use_case.execute(
+    updated_task, plan = await plan_generator_use_case.execute(
         task_id=task_id,
+        db=db,
+        settings=cfg,
+        language="id",
+    )
+    await autonomous_decision_service.maybe_auto_decide(
+        task=updated_task,
+        plan=plan,
         db=db,
         settings=cfg,
         language="id",
     )
 
 
+async def _watchdog_sweep_loop() -> None:
+    """Periodically promote MERGED_DEPLOYING tasks whose watch window elapsed cleanly."""
+    while True:
+        try:
+            await asyncio.sleep(60)
+            cfg = get_settings()
+            db = SupabaseClient(url=cfg.supabase_url, key=cfg.supabase_service_role_key)
+            await post_deploy_watchdog.sweep_expired_windows(db=db, settings=cfg)
+        except asyncio.CancelledError:
+            break
+        except Exception as err:
+            logger.warning("PostDeployWatchdog sweep loop error: %s", err)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    """Register background TaskQueue processor on startup."""
+    """Register background TaskQueue processor and PostDeployWatchdog sweep on startup."""
     task_queue.set_processor(_process_queued_task)
-    yield
+    sweep_task = asyncio.create_task(_watchdog_sweep_loop())
+    try:
+        yield
+    finally:
+        sweep_task.cancel()
+        try:
+            await sweep_task
+        except asyncio.CancelledError:
+            pass
 
 
 # FastAPI Application
@@ -83,11 +118,14 @@ app.add_middleware(
 )
 
 # API Routes
+app.include_router(auth_router)
+app.include_router(projects_router)
 app.include_router(tasks_router)
 app.include_router(sentry_router)
 app.include_router(github_router)
 app.include_router(digest_router)
 app.include_router(kpi_router)
+app.include_router(safety_router)
 
 
 

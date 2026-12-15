@@ -19,7 +19,7 @@ from fastapi.responses import StreamingResponse
 
 from app.config import Settings, get_settings
 from app.domain.episodic_memory import EpisodicMemoryCreate
-from app.domain.patch import PatchRecord
+from app.domain.patch import PatchAction, PatchRecord
 from app.domain.plan import StandardPlan
 from app.domain.task import TaskCreate, TaskRecord, TaskStatus
 from app.domain.task_log import TaskLogEntry
@@ -28,14 +28,41 @@ from app.infrastructure.ai.roles import TeamRole
 from app.infrastructure.database.supabase_client import SupabaseClient
 from app.infrastructure.events.event_bus import task_event_bus
 from app.infrastructure.github.adapter import GitHubAdapter
-from app.infrastructure.security.auth import verify_api_key
+from app.infrastructure.security.auth import Principal, verify_api_key
 from app.infrastructure.security.sanitizer import DataSanitizer
+from app.use_cases.autonomous_decision import autonomous_decision_service
 from app.use_cases.deliberation import deliberation_engine, MeetingSummary, RoleChatMessage
 from app.use_cases.plan_generator import plan_generator_use_case
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/v1/tasks", tags=["tasks"])
+router = APIRouter(prefix="/api/v1/tasks", tags=["tasks"], dependencies=[Depends(verify_api_key)])
+
+
+def _record_owner_audit(
+    db: SupabaseClient,
+    task_id: str,
+    action: str,
+    principal: Principal,
+    detail: Optional[str] = None,
+) -> None:
+    """Persist WHO performed a human-in-the-loop decision (audit trail for Level 5 autonomy)."""
+    from datetime import datetime, timezone
+
+    try:
+        db.append_log(
+            TaskLogEntry(
+                task_id=task_id,
+                step_number=200,
+                tool_name="owner_audit",
+                tool_input={"action": action, "actor": principal.subject, "actor_kind": principal.kind},
+                tool_output=f"{action} by {principal.subject} ({principal.kind})" + (f" | {detail}" if detail else ""),
+                created_at=datetime.now(timezone.utc),
+            )
+        )
+    except Exception as err:  # audit must never break the main flow
+        logger.warning("Failed to append owner_audit log: %s", err)
+
 
 def get_db(settings: Settings = Depends(get_settings)) -> SupabaseClient:
     """Provide a SupabaseClient instance."""
@@ -96,6 +123,7 @@ def get_task_plan(
 async def generate_task_plan(
     task_id: str,
     language: str = "id",
+    model: Optional[str] = None,
     db: SupabaseClient = Depends(get_db),
     settings: Settings = Depends(get_settings),
     _authorized: bool = Depends(verify_api_key),
@@ -110,6 +138,7 @@ async def generate_task_plan(
         db=db,
         settings=settings,
         language=language,
+        model_name=model,
     )
     return plan
 
@@ -120,7 +149,7 @@ async def decide_task_plan(
     body: DecideRequest,
     db: SupabaseClient = Depends(get_db),
     settings: Settings = Depends(get_settings),
-    _authorized: bool = Depends(verify_api_key),
+    principal: Principal = Depends(verify_api_key),
 ) -> TaskRecord:
     """
     Owner decision endpoint:
@@ -136,6 +165,8 @@ async def decide_task_plan(
         raise HTTPException(status_code=404, detail=f"Task '{task_id}' not found")
 
     decision = body.decision.lower().strip()
+    if decision in ("approve", "reject"):
+        _record_owner_audit(db, task_id, f"decide:{decision}", principal, body.selected_option)
     if decision == "approve":
         if not body.selected_option or body.selected_option.upper() not in ["A", "B", "C"]:
             raise HTTPException(
@@ -149,7 +180,7 @@ async def decide_task_plan(
             db.save_plan(plan)
 
         updated_task = db.update_task_status(task_id, TaskStatus.APPROVED)
-        logger.info("API: Task id=%s APPROVED with Option %s by Owner.", task_id, body.selected_option.upper())
+        logger.info("API: Task id=%s APPROVED with Option %s by %s.", task_id, body.selected_option.upper(), principal.subject)
 
         if body.auto_generate_patch:
             logger.info(
@@ -173,7 +204,7 @@ async def decide_task_plan(
             task_id=task_id,
             step_number=100,
             tool_name="owner_feedback",
-            tool_input={"decision": "revise", "notes": body.notes},
+            tool_input={"decision": "revise", "notes": body.notes, "actor": principal.subject},
             tool_output=f"Owner requested revisions: {body.notes or 'No specific notes'}",
             created_at=datetime.now(timezone.utc),
         )
@@ -336,9 +367,76 @@ def create_task(
 
 
 @router.get("", response_model=list[TaskRecord])
-def list_tasks(db: SupabaseClient = Depends(get_db)) -> list[TaskRecord]:
-    """List all tasks (newest first)."""
-    return db.list_tasks()
+def list_tasks(
+    project_id: Optional[str] = None,
+    status: Optional[TaskStatus] = None,
+    db: SupabaseClient = Depends(get_db),
+) -> list[TaskRecord]:
+    """List tasks (newest first), optionally filtered by project_id and/or status."""
+    return db.list_tasks(project_id=project_id, status=status)
+
+
+class ProposedDecisionRequest(BaseModel):
+    """Optional payload when approving or rejecting a proposed scanner task."""
+
+    reason: Optional[str] = None
+
+
+@router.post("/{task_id}/approve-proposed", response_model=TaskRecord)
+def approve_proposed_task(
+    task_id: str,
+    db: SupabaseClient = Depends(get_db),
+    _: None = Depends(verify_api_key),
+) -> TaskRecord:
+    """Human-in-the-loop gate: promote a 'proposed' task into 'pending' for execution."""
+    task = db.get_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail=f"Task '{task_id}' not found")
+    if task.status != TaskStatus.PROPOSED:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Task must be in 'proposed' status to approve (current: '{task.status.value}').",
+        )
+    updated = db.update_task_status(task_id, TaskStatus.PENDING)
+    if not updated:
+        raise HTTPException(status_code=500, detail="Failed to update task status")
+    return updated
+
+
+@router.post("/{task_id}/reject-proposed", response_model=TaskRecord)
+def reject_proposed_task(
+    task_id: str,
+    payload: Optional[ProposedDecisionRequest] = None,
+    db: SupabaseClient = Depends(get_db),
+    _: None = Depends(verify_api_key),
+) -> TaskRecord:
+    """Human-in-the-loop gate: reject a 'proposed' task and store reason in project EpisodicMemory."""
+    task = db.get_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail=f"Task '{task_id}' not found")
+    if task.status != TaskStatus.PROPOSED:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Task must be in 'proposed' status to reject (current: '{task.status.value}').",
+        )
+    updated = db.update_task_status(task_id, TaskStatus.REJECTED)
+    if not updated:
+        raise HTTPException(status_code=500, detail="Failed to update task status")
+
+    reason = (payload.reason or "").strip() if payload else ""
+    if reason:
+        sanitized_reason = DataSanitizer.sanitize_text(reason)
+        db.save_episodic_memory(
+            EpisodicMemoryCreate(
+                repo_full_name=task.repo_full_name,
+                project_id=task.project_id,
+                source="owner_revision",
+                task_id=task.id,
+                lesson=f"Rejected proposed task '{task.title}': {sanitized_reason}",
+                tags=["proposed_rejected", task.source],
+            )
+        )
+    return updated
 
 
 @router.get("/{task_id}", response_model=TaskDetailResponse)
@@ -432,8 +530,16 @@ async def run_task(
             raise TaskNotFoundError(f"Task '{task_id}' not found")
 
         if task.status == TaskStatus.PENDING:
-            updated_task, _ = await plan_generator_use_case.execute(
+            updated_task, plan = await plan_generator_use_case.execute(
                 task_id=task_id,
+                db=db,
+                settings=settings,
+                language=language,
+                model_name=model,
+            )
+            updated_task, _ = await autonomous_decision_service.maybe_auto_decide(
+                task=updated_task,
+                plan=plan,
                 db=db,
                 settings=settings,
                 language=language,
@@ -535,16 +641,96 @@ async def approve_task(
     language: str = "en",
     db: SupabaseClient = Depends(get_db),
     settings: Settings = Depends(get_settings),
-    _authorized: bool = Depends(verify_api_key),
+    principal: Principal = Depends(verify_api_key),
 ) -> ApproveResponse:
-    """Disabled in Mode Intip (read-only): use GET /tasks/{task_id}/patch instead."""
-    raise HTTPException(
-        status_code=403,
-        detail=(
-            "Read-only mode (Mode Intip) is active: /approve and GitHub PR creation are disabled. "
-            f"Use GET /api/v1/tasks/{task_id}/patch to download the .patch file."
-        ),
+    """Create an 'ai-fix/*' branch, commit synthesized patches, and open a Draft PR."""
+    if settings.read_only_mode:
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                "Read-only mode (Mode Intip) is active: /approve and GitHub PR creation are disabled. "
+                f"Use GET /api/v1/tasks/{task_id}/patch to download the .patch file."
+            ),
+        )
+
+    task = db.get_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail=f"Task '{task_id}' not found")
+
+    patches = db.get_patches_by_task(task_id)
+    if not patches:
+        raise HTTPException(status_code=400, detail="No synthesized patches found for this task.")
+
+    base_branch = "main"
+    if task.project_id:
+        proj = db.get_project(task.project_id)
+        if proj and proj.default_branch:
+            base_branch = proj.default_branch
+
+    gh = GitHubAdapter(
+        token=settings.github_personal_access_token,
+        repo_full_name=task.repo_full_name,
+        read_only_mode=settings.read_only_mode,
     )
+    token_val = (settings.github_personal_access_token or "").strip()
+    is_explicit_test_token = not token_val or token_val.startswith("ghp_dummy") or token_val == "test-gh-token"
+    if not is_explicit_test_token and (gh._offline_mode or not gh._repo):
+        raise HTTPException(
+            status_code=502,
+            detail=(
+                f"Cannot access GitHub repository '{task.repo_full_name}' to create Draft PR. "
+                "Verify the repository name exists and your GITHUB_PERSONAL_ACCESS_TOKEN has repo write access."
+            ),
+        )
+    branch_name = f"ai-fix/{task_id[:8]}"
+    gh.create_branch(branch_name, base=base_branch)
+
+    actions = [
+        PatchAction(
+            file_path=p.file_path,
+            search_block=p.search_block,
+            replace_block=p.replace_block,
+            explanation=p.explanation,
+        )
+        for p in patches
+    ]
+    gh.commit_changes(
+        branch=branch_name,
+        patches=actions,
+        commit_message=f"fix: {task.title[:60]}",
+    )
+    pr_body = (
+        f"## Virtual Dev Team — Draft PR\n\n"
+        f"**Task ID:** `{task.id}`\n"
+        f"**Summary:** {task.summary or task.description[:300]}\n"
+        f"**Approved by:** {principal.subject} ({principal.kind})\n\n"
+        f"---\n*Generated as a Draft PR for human review before merge.*"
+    )
+    pr_url = gh.create_pull_request(
+        branch=branch_name,
+        title=f"[AI Draft] {task.title[:80]}",
+        body=pr_body,
+        base=base_branch,
+        draft=True,
+    )
+
+    pr_number: Optional[int] = None
+    try:
+        pr_number = int(pr_url.rstrip("/").split("/")[-1])
+    except (ValueError, IndexError):
+        pass
+
+    updated = db.update_task_status(
+        task_id,
+        TaskStatus.PR_CREATED,
+        pr_number=pr_number,
+        pr_url=pr_url,
+    )
+    if not updated:
+        raise HTTPException(status_code=500, detail="Failed to update task status after PR creation")
+
+    _record_owner_audit(db, task_id, "approve_pr", principal, pr_url)
+    return ApproveResponse(task=updated, pr_url=pr_url)
 
 
 class RejectRequest(BaseModel):

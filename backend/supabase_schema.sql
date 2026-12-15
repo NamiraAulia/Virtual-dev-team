@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     description TEXT NOT NULL,
     repo_full_name TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'pending'
-        CHECK (status IN ('pending', 'exploring', 'patch_ready', 'approved', 'pr_created', 'rejected')),
+        CHECK (status IN ('proposed', 'pending', 'exploring', 'plan_ready', 'patch_ready', 'approved', 'pr_created', 'merged_deploying', 'healed_verified', 'auto_rolled_back', 'rejected')),
     summary TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()

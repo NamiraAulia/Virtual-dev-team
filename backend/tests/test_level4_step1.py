@@ -2,6 +2,7 @@ import unittest
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 from fastapi.testclient import TestClient
+from tests._auth_helper import auth_headers
 
 from app.config import Settings
 from app.domain.patch import PatchAction, PatchSet
@@ -12,7 +13,7 @@ from app.main import app
 from app.presentation.api_v1.tasks import get_db as get_tasks_db, get_settings
 from app.use_cases.patch_generator import PatchGeneratorUseCase
 
-client = TestClient(app)
+client = TestClient(app, headers=auth_headers())
 
 
 class TestLevel4Step1(unittest.IsolatedAsyncioTestCase):

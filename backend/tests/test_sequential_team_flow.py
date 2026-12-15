@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from fastapi.testclient import TestClient
+from tests._auth_helper import auth_headers
 
 from app.domain.plan import ImpactAssessment, PlanOption, StandardPlan
 from app.domain.task import TaskCreate, TaskRecord, TaskStatus
@@ -52,7 +53,7 @@ class TestSequentialTeamFlow(unittest.IsolatedAsyncioTestCase):
         self._load_patcher.start()
         self.mock_db = MagicMock(spec=SupabaseClient)
         app.dependency_overrides[get_db] = lambda: self.mock_db
-        self.client = TestClient(app)
+        self.client = TestClient(app, headers=auth_headers())
 
     def tearDown(self) -> None:
         app.dependency_overrides.clear()

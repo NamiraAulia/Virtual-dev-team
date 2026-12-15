@@ -32,9 +32,15 @@ export const LiveTurnBanner: React.FC<LiveTurnBannerProps> = ({
     } else {
       runningDesc = t.telemetryBanner.exploringTreeDesc;
     }
-  } else if (status === 'patch_ready' || status === 'approved' || status === 'pr_created') {
+  } else if (
+    status === 'patch_ready' ||
+    status === 'approved' ||
+    status === 'pr_created' ||
+    status === 'merged_deploying' ||
+    status === 'healed_verified'
+  ) {
     runningDesc = t.telemetryBanner.synthesizedDesc;
-  } else if (status === 'failed' || status === 'rejected') {
+  } else if (status === 'failed' || status === 'rejected' || status === 'auto_rolled_back') {
     runningDesc = t.telemetryBanner.haltedDesc;
   }
 

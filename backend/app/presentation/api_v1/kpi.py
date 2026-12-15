@@ -13,7 +13,7 @@ from app.infrastructure.security.auth import verify_api_key
 from app.infrastructure.security.sanitizer import DataSanitizer
 from app.use_cases.kpi_service import KPISummaryResponse, kpi_service
 
-router = APIRouter(prefix="/api/v1/kpi", tags=["kpi"])
+router = APIRouter(prefix="/api/v1/kpi", tags=["kpi"], dependencies=[Depends(verify_api_key)])
 
 
 def get_db(settings: Settings = Depends(get_settings)) -> SupabaseClient:

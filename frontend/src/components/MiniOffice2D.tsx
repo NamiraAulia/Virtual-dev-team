@@ -37,7 +37,14 @@ function deriveAgentRoleFromLogs(
     return { role: 'coder', lastTool: tool };
   }
 
-  if (status === 'patch_ready' || status === 'plan_ready' || status === 'approved' || status === 'pr_created') {
+  if (
+    status === 'patch_ready' ||
+    status === 'plan_ready' ||
+    status === 'approved' ||
+    status === 'pr_created' ||
+    status === 'merged_deploying' ||
+    status === 'healed_verified'
+  ) {
     return { role: 'reviewer', lastTool: tool };
   }
 

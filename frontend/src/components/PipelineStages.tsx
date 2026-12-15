@@ -23,7 +23,11 @@ export const PipelineStages: React.FC<PipelineStagesProps> = ({
   const { t } = useLanguage();
 
   // Determine state of each stage
-  const isTerminated = status === 'rejected' || status === 'failed';
+  const isPostPr =
+    status === 'pr_created' ||
+    status === 'merged_deploying' ||
+    status === 'healed_verified';
+  const isTerminated = status === 'rejected' || status === 'failed' || status === 'auto_rolled_back';
   const isStage1Done = !!status;
   const isStage2Active = status === 'exploring';
   const isStage2Done =
@@ -31,16 +35,16 @@ export const PipelineStages: React.FC<PipelineStagesProps> = ({
     (status === 'plan_ready' ||
       status === 'patch_ready' ||
       status === 'approved' ||
-      status === 'pr_created');
+      isPostPr);
   const isStage3Active =
     !isTerminated &&
     (status === 'plan_ready' ||
       ((status === 'patch_ready' || hasPatches) &&
         !hasPr &&
         status !== 'approved' &&
-        status !== 'pr_created'));
-  const isStage3Done = !isTerminated && (status === 'approved' || status === 'pr_created' || hasPr);
-  const isStage4Done = !isTerminated && (status === 'approved' || status === 'pr_created' || hasPr);
+        !isPostPr));
+  const isStage3Done = !isTerminated && (status === 'approved' || isPostPr || hasPr);
+  const isStage4Done = !isTerminated && (status === 'approved' || isPostPr || hasPr);
   const isStage4Active = !isTerminated && status === 'patch_ready' && !hasPr;
 
   return (

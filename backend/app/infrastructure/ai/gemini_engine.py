@@ -124,8 +124,11 @@ class GeminiEngine:
     FALLBACK_MODELS = [
         "gemini-flash-latest",
         "gemini-flash-lite-latest",
+        "gemini-2.5-flash",
+        "gemini-2.5-flash-lite",
         "gemini-3.5-flash",
         "gemini-3.5-flash-lite",
+        "gemini-4-hydrogen",
     ]
     TEMPERATURE = 0.0
     MAX_TOOL_ROUNDS = 3
@@ -288,6 +291,7 @@ class GeminiEngine:
         task: TaskRecord,
         contents: list[types.Content],
         plan_affected_files: list[str] | None = None,
+        system_instruction: str = SYSTEM_INSTRUCTION,
     ) -> PatchSet:
         """
         Extracts PatchSet, verifies locally (search match + AST), and triggers self-repair retries if verification fails.
@@ -343,7 +347,7 @@ class GeminiEngine:
 
                 repair_config = types.GenerateContentConfig(
                     temperature=self.TEMPERATURE,
-                    system_instruction=SYSTEM_INSTRUCTION,
+                    system_instruction=system_instruction,
                 )
 
                 repair_response = await self._generate_content_with_fallback(
@@ -410,7 +414,17 @@ class GeminiEngine:
         prefetch_hint = f"{task.title}\n{task.description}"
         if plan_affected_files:
             prefetch_hint += "\n" + "\n".join(plan_affected_files)
-        prefetched = self._github.prefetch_relevant_files(prefetch_hint)
+        prefetched = self._github.prefetch_relevant_files(prefetch_hint) or {}
+        if plan_affected_files:
+            for planned_path in plan_affected_files:
+                clean_path = planned_path.strip().lstrip("./")
+                if clean_path and clean_path not in prefetched:
+                    try:
+                        file_res = self._github.read_file(file_path=clean_path)
+                        if isinstance(file_res, dict) and "content" in file_res and not file_res.get("error"):
+                            prefetched[clean_path] = file_res["content"]
+                    except Exception:
+                        pass
         context_blocks: list[str] = []
 
         if plan_context:
@@ -517,6 +531,7 @@ class GeminiEngine:
                     task,
                     contents,
                     plan_affected_files=plan_affected_files,
+                    system_instruction=sys_inst,
                 )
 
                 # Log cumulative metrics
@@ -588,8 +603,8 @@ class GeminiEngine:
                     )
                 )
 
-            # Append tool outputs back to conversation with role='tool'
-            contents.append(types.Content(role="tool", parts=tool_response_parts))
+            # Append tool outputs back to conversation with role='user' (Gemini API only accepts 'user' or 'model')
+            contents.append(types.Content(role="user", parts=tool_response_parts))
 
         # If guardrail reached (3 rounds) and still calling tools, request immediate synthesis
         logger.warning(
@@ -609,7 +624,7 @@ class GeminiEngine:
         # Call model with temperature 0 to finalize without further tools
         final_config = types.GenerateContentConfig(
             temperature=self.TEMPERATURE,
-            system_instruction=SYSTEM_INSTRUCTION,
+            system_instruction=sys_inst,
         )
         final_response = await self._generate_content_with_fallback(
             contents=contents,
@@ -625,6 +640,7 @@ class GeminiEngine:
             task,
             contents,
             plan_affected_files=plan_affected_files,
+            system_instruction=sys_inst,
         )
 
         # Log cumulative token and API call metrics

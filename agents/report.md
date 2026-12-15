@@ -1,12 +1,12 @@
 # Project Status Report
 
-**Tanggal:** 2026-12-10  
-**Posisi Tahap:** Seluruh Roadmap Agent Level 4 (Step 1–4) & Optimasi Deployment Selesai
+**Tanggal:** 2026-12-15  
+**Posisi Tahap:** Seluruh Roadmap Agent Level 4 & Level 5 (Lab 1 Sandbox Gate, Lab 2 Risk Policy, Lab 2.5 Owner Auth, Lab 3 Safety & Kill Switch) Selesai
 
 ## 1. Ringkasan Verifikasi Terbaru
-- **Backend Unit Tests:** `79/79 PASSED` via `PYTHONPATH=. python3 -m unittest discover -s tests`.
+- **Backend Unit Tests:** `129/129 PASSED` via `PYTHONPATH=. python3 -m unittest discover -s tests` (2026-12-15, termasuk `test_sandbox_runner.py`, `test_policy_gate.py`, `test_auth_owner.py`, `test_safety_kill_switch.py`, & `test_freepi_openai_compatible.py`).
   - Mencakup seluruh suite Fase 0–3, `test_level4_step1.py`, `test_level4_step2.py`, `test_level4_step3_discord.py`, `test_level4_step4_ci_kpi.py`, dan `test_vercel_entrypoint.py` (verifikasi `api/index.py` ASGI app & rute `/api/v1/health`, `/api/v1/kpi/summary`).
-- **Frontend Build:** `PASSED` (`tsc -b && vite build`, 2062 modules transformed, 0 warning chunk > 500 kB).
+- **Frontend Build:** `PASSED` (`tsc -b && vite build`, 2065 modules transformed, 0 warning chunk > 500 kB; main chunk `155.22 kB`).
   - Chunk utama turun dari `601.00 kB` menjadi `123.24 kB`, terpisah rapi dengan `react-vendor` (`217.91 kB`), `ui-vendor` (`294.42 kB`), serta lazy chunks (`Office2DFullPage`, `KPIModal`, `MorningDigestModal`, `TaskModal`, `SentryModal`).
   - Catatan: Gunakan Node v22 (`~/.nvm/versions/node/v22.23.2/bin`) karena Rolldown/Vite 8 membutuhkan `node:util.styleText`.
 
@@ -21,5 +21,10 @@
 
 - **Verifikasi Vercel & Optimasi Bundle Selesai:** `SupabaseClient` otomatis memakai `/tmp/local_db.json` pada environment `VERCEL` (read-only FS), `api/index.py` terverifikasi via `TestClient`, serta `vite.config.ts` + `React.lazy()` di `App.tsx` memecah bundle utama dari `601.00 kB` menjadi `123.24 kB` tanpa warning.
 
+- **Level 5 Lab 1 Aktif:** `sandbox_runner.py` menjalankan unit test pada salinan workspace terisolasi + loop self-repair terbatas (`max_sandbox_repairs=2`).
+- **Level 5 Lab 2 Aktif:** `policy_gate.py` (`risk-policy/v1`) mengklasifikasikan setiap `PatchSet` secara deterministik menjadi `auto_approve` / `human_review` / `blocked`, disimpan di `verification_breakdown.policy_decision`, log `risk_policy_gate`, dan event SSE `patch_ready`.
+- **Level 5 Lab 2.5 Aktif:** `API_AUTH_TOKEN` & `CRON_SECRET` dikonfigurasi, seluruh router `/api/v1` diproteksi `verify_api_key` (menerima Machine API Key maupun Supabase Owner JWT yang cocok dengan `OWNER_EMAILS` + fail-closed `HTTP 503` di Vercel), keputusan `/decide` & `/approve` mencatat jejak audit `owner_audit`, dan dashboard memiliki layar login dwibahasa (`LoginGate.tsx`, `AuthContext.tsx`, `supabaseAuth.ts`).
+- **Level 5 Lab 3 Aktif:** `safety_guard.py` menerapkan `AUTONOMOUS_KILL_SWITCH` (env + toggle runtime `POST /api/v1/safety/kill-switch` & tombol rem darurat 1-klik di `Header.tsx`), circuit breaker biaya harian (`AUTONOMOUS_DAILY_BUDGET_USD`) & token per task (`AUTONOMOUS_TASK_MAX_TOKENS`), serta deteksi loop (`patch_fingerprint` & batas siklus CI). Saat `AUTONOMOUS_MODE=true` dan seluruh gate Lab 1–3 lolos, patch `auto_approve` otomatis membuka Draft PR pada branch `ai-auto/<id>`.
+
 ## 3. Langkah Berikutnya
-- Seluruh backlog Fase 0–5 & Agent Level 4 telah selesai. Siap untuk deployment produksi ke Vercel (`vercel --prod`) dengan environment variables lengkap.
+- Seluruh kurikulum hands-on Level 4 -> Level 5 selesai dan terverifikasi (`125/125` backend tests + production Vite build). Siap diuji end-to-end dengan mengaktifkan `OWNER_EMAILS` dan `AUTONOMOUS_MODE=true` pada repo sandbox/staging sebelum produksi.

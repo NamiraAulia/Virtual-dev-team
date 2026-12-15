@@ -36,6 +36,27 @@ class Settings(BaseSettings):
             "open_router_api_key",
         ),
     )
+    openai_compatible_api_key: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "openai_compatible_api_key",
+            "freepi_api_key",
+        ),
+    )
+    openai_compatible_base_url: str = Field(
+        default="https://inference.freepi.ai/v1",
+        validation_alias=AliasChoices(
+            "openai_compatible_base_url",
+            "freepi_base_url",
+        ),
+    )
+    openai_compatible_model: str = Field(
+        default="deepseek-v4.1-flash",
+        validation_alias=AliasChoices(
+            "openai_compatible_model",
+            "freepi_model",
+        ),
+    )
     github_personal_access_token: str = Field(
         ...,
         validation_alias=AliasChoices(
@@ -71,6 +92,11 @@ class Settings(BaseSettings):
         default=None,
         validation_alias=AliasChoices("api_auth_token", "virtual_dev_team_api_token"),
     )
+    # Comma-separated allowlist of Supabase Auth emails allowed to act as Owner (login via JWT)
+    owner_emails: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("owner_emails"),
+    )
     sentry_dsn: Optional[str] = Field(
         default=None,
         validation_alias=AliasChoices("sentry_dsn"),
@@ -86,6 +112,43 @@ class Settings(BaseSettings):
     cron_secret: Optional[str] = Field(
         default=None,
         validation_alias=AliasChoices("cron_secret"),
+    )
+    read_only_mode: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("read_only_mode", "mode_intip"),
+    )
+    # Level 5 Autonomous Safety & Kill Switch Settings (Lab 3)
+    autonomous_mode: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("autonomous_mode"),
+    )
+    autonomous_auto_merge: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("autonomous_auto_merge"),
+    )
+    autonomous_kill_switch: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("autonomous_kill_switch"),
+    )
+    autonomous_daily_budget_usd: float = Field(
+        default=1.00,
+        validation_alias=AliasChoices("autonomous_daily_budget_usd"),
+    )
+    autonomous_task_max_tokens: int = Field(
+        default=120_000,
+        validation_alias=AliasChoices("autonomous_task_max_tokens"),
+    )
+    autonomous_max_loop_cycles: int = Field(
+        default=3,
+        validation_alias=AliasChoices("autonomous_max_loop_cycles"),
+    )
+    autonomous_watchdog_window_minutes: int = Field(
+        default=20,
+        validation_alias=AliasChoices("autonomous_watchdog_window_minutes"),
+    )
+    sandbox_workspace_dir: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("sandbox_workspace_dir"),
     )
     cors_allowed_origins: list[str] = Field(
         default_factory=lambda: [

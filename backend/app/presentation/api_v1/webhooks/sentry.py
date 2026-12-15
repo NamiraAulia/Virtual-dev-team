@@ -20,6 +20,7 @@ from app.domain.task import TaskCreate, TaskRecord
 from app.infrastructure.database.supabase_client import SupabaseClient
 from app.infrastructure.queue.task_queue import task_queue
 from app.infrastructure.security.auth import verify_sentry_signature
+from app.use_cases.post_deploy_watchdog import post_deploy_watchdog
 
 logger = logging.getLogger(__name__)
 
@@ -115,6 +116,22 @@ async def handle_sentry_webhook(
     )
 
     logger.info("Sentry Webhook received: '%s' for repo '%s'", title, repo_full_name)
+
+    rollback_results = await post_deploy_watchdog.handle_sentry_regression(
+        payload=payload,
+        db=db,
+        settings=settings,
+    )
+    if rollback_results:
+        first = rollback_results[0]
+        return SentryWebhookResponse(
+            status="rolled_back",
+            message=(
+                f"Regression detected for MERGED_DEPLOYING task {first['task_id']}; "
+                f"auto-reverted commit {first['reverted_sha'][:8]}."
+            ),
+            task_id=first["task_id"],
+        )
 
     # Deduplication check: check if task with exact same title exists and is active
     existing_tasks = db.list_tasks()

@@ -16,7 +16,7 @@ import asyncio
 import inspect
 import logging
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Callable, Sequence
 
 from app.domain.patch import PatchAction, PatchSet
 from app.domain.plan import StandardPlan
@@ -25,7 +25,10 @@ from app.domain.task_log import TaskLogEntry
 from app.infrastructure.ai.ast_verifier import verify_patch_set
 from app.infrastructure.ai.gemini_engine import GeminiEngine
 from app.infrastructure.ai.openrouter_engine import OpenRouterEngine
+from app.infrastructure.ai.policy_gate import PolicyDecision, evaluate_patch_risk
+from app.infrastructure.ai.safety_guard import SafetyVerdict, evaluate_autonomous_safety
 from app.infrastructure.ai.qa_reviewer import QAReviewReport, review_patch_against_plan
+from app.infrastructure.ai.sandbox_runner import SandboxTestResult, run_sandbox_tests
 from app.infrastructure.events.event_bus import task_event_bus
 from app.infrastructure.github.adapter import GitHubAdapter
 from app.infrastructure.notifications.notifier import notifier
@@ -61,9 +64,13 @@ class PatchGeneratorUseCase:
         self,
         engine_factory: type[GeminiEngine] = GeminiEngine,
         github_factory: type[GitHubAdapter] = GitHubAdapter,
+        sandbox_runner: Callable[..., SandboxTestResult] | None = None,
+        max_sandbox_repairs: int = 2,
     ) -> None:
         self._engine_factory = engine_factory
         self._github_factory = github_factory
+        self._sandbox_runner = sandbox_runner
+        self._max_sandbox_repairs = max(0, max_sandbox_repairs)
 
     async def execute(
         self,
@@ -131,8 +138,40 @@ class PatchGeneratorUseCase:
             )
 
             # Determine engine based on model name
-            is_openrouter_model = bool(model_name and ("/" in model_name or "openrouter" in model_name))
-            if is_openrouter_model:
+            clean_model = (model_name or "").strip() or None
+            compat_default = getattr(settings, "openai_compatible_model", "deepseek-v4.1-flash")
+            is_openai_compat_model = bool(
+                clean_model
+                and (
+                    clean_model.startswith("deepseek-")
+                    or clean_model.startswith("freepi/")
+                    or clean_model == compat_default
+                )
+            )
+            is_openrouter_model = bool(
+                clean_model
+                and not is_openai_compat_model
+                and ("/" in clean_model or "openrouter" in clean_model)
+            )
+            if is_openai_compat_model:
+                compat_key = getattr(settings, "openai_compatible_api_key", None)
+                if not compat_key:
+                    raise ValueError(
+                        "FREEPI_API_KEY / OPENAI_COMPATIBLE_API_KEY is not set in backend/.env. "
+                        "Please add FREEPI_API_KEY to use DeepSeek / FreePI models."
+                    )
+                resolved_model = (
+                    clean_model.split("/", 1)[1]
+                    if clean_model and clean_model.startswith("freepi/")
+                    else clean_model
+                )
+                engine = OpenRouterEngine(
+                    api_key=compat_key,
+                    github_adapter=github_adapter,
+                    model_name=resolved_model,
+                    base_url=getattr(settings, "openai_compatible_base_url", "https://inference.freepi.ai/v1"),
+                )
+            elif is_openrouter_model:
                 if not settings.openrouter_api_key:
                     raise ValueError(
                         "OPENROUTER_API_KEY is not set in backend/.env. "
@@ -141,13 +180,13 @@ class PatchGeneratorUseCase:
                 engine = OpenRouterEngine(
                     api_key=settings.openrouter_api_key,
                     github_adapter=github_adapter,
-                    model_name=model_name,
+                    model_name=clean_model,
                 )
             else:
                 engine = self._engine_factory(
                     api_key=settings.google_generative_ai_api_key,
                     github_adapter=github_adapter,
-                    model_name=model_name or getattr(settings, "gemini_model", None),
+                    model_name=clean_model or getattr(settings, "gemini_model", None),
                 )
 
             logger.info(
@@ -181,11 +220,27 @@ class PatchGeneratorUseCase:
                 timeout=180.0,
             )
 
+            # 4b. Level 5 Sandbox Test Gate with bounded self-repair loop (when configured)
+            workspace_dir = getattr(settings, "sandbox_workspace_dir", None)
+            test_command = getattr(settings, "sandbox_test_command", None)
+            if self._sandbox_runner is not None or workspace_dir:
+                patch_set = await self._run_sandbox_gate_with_repair(
+                    db=db,
+                    task=task,
+                    engine=engine,
+                    run_kwargs=run_kwargs,
+                    patch_set=patch_set,
+                    workspace_dir=workspace_dir or ".",
+                    test_command=test_command,
+                )
+
             # 5. Persist patches, AST verification log, and QA Reviewer Gatekeeper audit
             logger.info("Use Case: Persisting %d patches for task id=%s", len(patch_set.actions), task_id)
             db.save_patches(patch_set.actions, task_id)
             self._record_verification_log(db, task_id, patch_set)
             qa_report = self._apply_qa_gatekeeper(db, task, patch_set, plan, language)
+            policy = self._apply_risk_policy_gate(db, task, patch_set)
+            safety = self._apply_safety_guard(db, task, patch_set, policy, settings)
 
             # 6. Transition status to patch_ready (preserving summary & verification score)
             status_kwargs: dict = {}
@@ -210,9 +265,25 @@ class PatchGeneratorUseCase:
                     "confidence_score": patch_set.confidence_score,
                     "qa_verdict": qa_report.verdict,
                     "qa_score": qa_report.qa_score,
+                    "policy_decision": policy.decision,
+                    "risk_level": policy.risk_level,
+                    "safety_allowed": safety.allowed,
+                    "safety_halted_by": safety.halted_by,
                 },
             )
             await self._notify_patch_ready(task, patch_set, qa_report)
+
+            if safety.allowed:
+                auto_task = await self._execute_autonomous_pr(
+                    db=db,
+                    task=updated_task or task,
+                    patch_set=patch_set,
+                    github_adapter=github_adapter,
+                    safety=safety,
+                )
+                if auto_task is not None:
+                    updated_task = auto_task
+
             return (updated_task or task, patch_set)
 
         except Exception as err:
@@ -229,6 +300,19 @@ class PatchGeneratorUseCase:
                 raise ExplorationExecutionError(f"Autonomous AI exploration failed: {err}") from err
 
             logger.warning("Use Case: Live AI exploration unavailable (%s). Synthesizing contextual patch proposal fallback.", err)
+            try:
+                db.append_log(
+                    TaskLogEntry(
+                        task_id=task.id,
+                        step_number=98,
+                        tool_name="patch_fallback",
+                        tool_input={"error_type": type(err).__name__},
+                        tool_output=f"Live AI exploration fallback triggered: {str(err)[:300]}",
+                        created_at=datetime.now(timezone.utc),
+                    )
+                )
+            except Exception:
+                pass
             fallback_patch = self._generate_contextual_patch(
                 task,
                 language=language,
@@ -239,6 +323,8 @@ class PatchGeneratorUseCase:
             db.save_patches(fallback_patch.actions, task_id)
             self._record_verification_log(db, task_id, fallback_patch)
             qa_report = self._apply_qa_gatekeeper(db, task, fallback_patch, plan, language)
+            fb_policy = self._apply_risk_policy_gate(db, task, fallback_patch)
+            self._apply_safety_guard(db, task, fallback_patch, fb_policy, settings)
 
             fb_kwargs: dict = {}
             if fallback_patch.summary:
@@ -376,6 +462,260 @@ class PatchGeneratorUseCase:
         except Exception as err:
             logger.warning("Failed to append ast_verification log: %s", err)
 
+    async def _run_sandbox_gate_with_repair(
+        self,
+        db: SupabaseClient,
+        task: TaskRecord,
+        engine: object,
+        run_kwargs: dict,
+        patch_set: PatchSet,
+        workspace_dir: str,
+        test_command: Sequence[str] | None = None,
+    ) -> PatchSet:
+        """
+        Execute deterministic sandbox tests on `patch_set` and run a bounded
+        self-repair loop if tests fail.
+        """
+        runner = self._sandbox_runner or run_sandbox_tests
+        current_patch = patch_set
+        repair_kwargs = dict(run_kwargs)
+
+        for attempt in range(self._max_sandbox_repairs + 1):
+            result = runner(
+                current_patch,
+                workspace_dir=workspace_dir,
+                test_command=test_command,
+            )
+            details = dict(current_patch.verification_details) if current_patch.verification_details else {}
+            details["sandbox_test"] = result.to_dict()
+            details["sandbox_repair_attempts"] = attempt
+            current_patch.verification_details = details
+
+            if result.passed:
+                try:
+                    db.append_log(
+                        TaskLogEntry(
+                            task_id=task.id,
+                            step_number=99,
+                            tool_name="sandbox_test_gate",
+                            tool_input={"attempt": attempt + 1, "command": result.command},
+                            tool_output=(
+                                f"Sandbox Test Gate PASSED on attempt {attempt + 1} "
+                                f"({result.duration_ms:.1f}ms, files={len(result.applied_files)})"
+                            ),
+                            created_at=datetime.now(timezone.utc),
+                        )
+                    )
+                except Exception:
+                    pass
+                return current_patch
+
+            # Failed: log failure and attempt self-repair if budget remains
+            try:
+                db.append_log(
+                    TaskLogEntry(
+                        task_id=task.id,
+                        step_number=99,
+                        tool_name="sandbox_test_failure",
+                        tool_input={"attempt": attempt + 1, "stage": result.stage, "exit_code": result.exit_code},
+                        tool_output=result.error_summary or "Sandbox test failed.",
+                        created_at=datetime.now(timezone.utc),
+                    )
+                )
+            except Exception:
+                pass
+
+            if attempt >= self._max_sandbox_repairs:
+                current_conf = current_patch.confidence_score if current_patch.confidence_score is not None else 35.0
+                current_patch.confidence_score = min(current_conf, 35.0)
+                logger.warning(
+                    "Use Case: Task id=%s failed sandbox test gate after %d repair(s); capping confidence at %.1f",
+                    task.id,
+                    attempt,
+                    current_patch.confidence_score,
+                )
+                return current_patch
+
+            existing_ctx = repair_kwargs.get("plan_context") or ""
+            repair_feedback = (
+                f"=== SANDBOX TEST FAILURE (Attempt {attempt + 1}) ===\n"
+                f"Stage: {result.stage} | Exit Code: {result.exit_code}\n"
+                f"Error Output:\n{result.error_summary}\n"
+                "Fix the root cause so all sandbox tests pass."
+            )
+            repair_kwargs["plan_context"] = f"{existing_ctx}\n\n{repair_feedback}".strip()
+            logger.info(
+                "Use Case: Task id=%s triggering sandbox self-repair (%d/%d)...",
+                task.id,
+                attempt + 1,
+                self._max_sandbox_repairs,
+            )
+            current_patch = await asyncio.wait_for(
+                engine.run_exploration(task, **repair_kwargs),
+                timeout=180.0,
+            )
+
+        return current_patch
+
+    @staticmethod
+    def _apply_safety_guard(
+        db: SupabaseClient,
+        task: TaskRecord,
+        patch_set: PatchSet,
+        policy: PolicyDecision,
+        settings: Settings,
+    ) -> SafetyVerdict:
+        """Lab 3: evaluate kill switch, token/cost circuit breaker, and loop detector."""
+        verdict = evaluate_autonomous_safety(
+            db=db,
+            task=task,
+            patch_set=patch_set,
+            policy=policy,
+            settings=settings,
+        )
+        details = dict(patch_set.verification_details) if patch_set.verification_details else {}
+        details["safety_verdict"] = verdict.to_dict()
+        patch_set.verification_details = details
+        try:
+            db.append_log(
+                TaskLogEntry(
+                    task_id=task.id,
+                    step_number=102,
+                    tool_name="autonomous_safety_gate",
+                    tool_input={
+                        "allowed": verdict.allowed,
+                        "halted_by": verdict.halted_by,
+                        "patch_fingerprint": verdict.patch_fingerprint,
+                    },
+                    tool_output=(
+                        f"Safety Guard: {'ALLOWED' if verdict.allowed else 'HALTED (' + str(verdict.halted_by) + ')'} | "
+                        f"{verdict.reason}"
+                    ),
+                    created_at=datetime.now(timezone.utc),
+                )
+            )
+        except Exception as err:
+            logger.warning("Failed to append autonomous_safety_gate log: %s", err)
+        return verdict
+
+    @staticmethod
+    async def _execute_autonomous_pr(
+        db: SupabaseClient,
+        task: TaskRecord,
+        patch_set: PatchSet,
+        github_adapter: GitHubAdapter,
+        safety: SafetyVerdict,
+    ) -> TaskRecord | None:
+        """Autonomously create an `ai-auto/*` branch and open a Draft PR when all Lab 1-3 gates pass."""
+        try:
+            base_branch = "main"
+            if getattr(task, "project_id", None):
+                proj = db.get_project(task.project_id)
+                if proj and getattr(proj, "default_branch", None):
+                    base_branch = proj.default_branch
+
+            branch_name = f"ai-auto/{task.id[:8]}"
+            github_adapter.create_branch(branch_name, base=base_branch)
+            github_adapter.commit_changes(
+                branch=branch_name,
+                patches=patch_set.actions,
+                commit_message=f"fix(auto): {task.title[:60]}",
+            )
+            pr_body = (
+                f"## Virtual Dev Team — Autonomous Draft PR (Level 5)\n\n"
+                f"**Task ID:** `{task.id}`\n"
+                f"**Summary:** {patch_set.summary or task.description[:300]}\n"
+                f"**Confidence:** `{patch_set.confidence_score}%` | **Risk Policy:** `auto_approve (low)`\n"
+                f"**Patch Fingerprint:** `{safety.patch_fingerprint}`\n"
+                f"**Approved by:** `autonomous-policy-gate (risk-policy/v1)`\n\n"
+                f"---\n*Opened automatically as a Draft PR after passing Sandbox Tests, QA Gatekeeper, Risk Policy, and Safety Circuit Breakers.*"
+            )
+            pr_url = github_adapter.create_pull_request(
+                branch=branch_name,
+                title=f"[AI Auto-Draft] {task.title[:75]}",
+                body=pr_body,
+                base=base_branch,
+                draft=True,
+            )
+            pr_number = None
+            try:
+                pr_number = int(pr_url.rstrip("/").split("/")[-1])
+            except (ValueError, IndexError):
+                pass
+
+            updated = db.update_task_status(
+                task.id,
+                TaskStatus.PR_CREATED,
+                pr_number=pr_number,
+                pr_url=pr_url,
+                summary=patch_set.summary,
+                confidence_score=patch_set.confidence_score,
+                verification_breakdown=patch_set.verification_details,
+            )
+            db.append_log(
+                TaskLogEntry(
+                    task_id=task.id,
+                    step_number=103,
+                    tool_name="autonomous_pr_created",
+                    tool_input={
+                        "pr_url": pr_url,
+                        "pr_number": pr_number,
+                        "branch": branch_name,
+                        "patch_fingerprint": safety.patch_fingerprint,
+                    },
+                    tool_output=f"Autonomous Draft PR opened: {pr_url} (branch={branch_name})",
+                    created_at=datetime.now(timezone.utc),
+                )
+            )
+            await task_event_bus.publish(
+                task.id,
+                "pr_created",
+                {
+                    "status": "pr_created",
+                    "task_id": task.id,
+                    "pr_url": pr_url,
+                    "pr_number": pr_number,
+                    "autonomous": True,
+                },
+            )
+            return updated
+        except Exception as err:
+            logger.warning("Autonomous Draft PR execution failed for task %s (falling back to patch_ready): %s", task.id, err)
+            return None
+
+    @staticmethod
+    def _apply_risk_policy_gate(
+        db: SupabaseClient,
+        task: TaskRecord,
+        patch_set: PatchSet,
+    ) -> PolicyDecision:
+        """Lab 2: deterministic risk classification (auto_approve | human_review | blocked)."""
+        decision = evaluate_patch_risk(patch_set)
+        details = dict(patch_set.verification_details) if patch_set.verification_details else {}
+        details["policy_decision"] = decision.to_dict()
+        patch_set.verification_details = details
+        try:
+            db.append_log(
+                TaskLogEntry(
+                    task_id=task.id,
+                    step_number=101,
+                    tool_name="risk_policy_gate",
+                    tool_input={
+                        "decision": decision.decision,
+                        "risk_level": decision.risk_level,
+                        "rules_triggered": decision.rules_triggered,
+                    },
+                    tool_output=(
+                        f"Risk Policy: {decision.decision.upper()} (risk={decision.risk_level}) | "
+                        f"{'; '.join(decision.reasons)}"
+                    ),
+                    created_at=datetime.now(timezone.utc),
+                )
+            )
+        except Exception as err:
+            logger.warning("Failed to append risk_policy_gate log: %s", err)
+        return decision
+
     @staticmethod
     def _apply_qa_gatekeeper(
         db: SupabaseClient,
@@ -430,12 +770,24 @@ class PatchGeneratorUseCase:
     ) -> PatchSet:
         """Synthesize exact search-and-replace patch proposal conforming to repository & selected plan option."""
         selected_opt = (plan.selected_option or "B").upper() if plan else "B"
+        chosen_opt = (
+            next((opt for opt in plan.options if opt.id.upper() == selected_opt), None)
+            if plan and plan.options
+            else None
+        )
+        target_files = (
+            [f.strip().lstrip("./") for f in chosen_opt.affected_files if f.strip()]
+            if chosen_opt and chosen_opt.affected_files
+            else []
+        )
+
         is_font_or_ui = any(
             kw in (task.title + " " + task.description).lower()
             for kw in ["font", "size", "tampilan", "ui", "lansia", "read", "teks"]
         )
+        is_gopos_repo = "gopos" in task.repo_full_name.lower()
 
-        if is_font_or_ui and selected_opt == "A":
+        if is_font_or_ui and selected_opt == "A" and (not target_files or "src/index.css" in target_files):
             summary = (
                 "Implementasi Opsi A (Penskalaan Global CSS Root): menaikkan base font-size di src/index.css "
                 "dari 14px menjadi 16px untuk keterbacaan instan seluruh layar kasir."
@@ -448,7 +800,7 @@ class PatchGeneratorUseCase:
                     explanation="Menaikkan ukuran font dasar aplikasi dari 14px ke 16px sesuai spesifikasi Opsi A.",
                 )
             ]
-        elif is_font_or_ui:
+        elif is_font_or_ui and is_gopos_repo and (not target_files or "src/components/POSScreen.tsx" in target_files):
             summary = (
                 f"Implementasi Opsi {selected_opt} pada GoPOS Kasir untuk operator lansia: memperbesar header kasir menjadi text-xl, "
                 "menaikkan visibilitas nominal total menjadi text-2xl font-extrabold dengan kontras tinggi, "
@@ -469,13 +821,31 @@ class PatchGeneratorUseCase:
                 ),
             ]
         else:
-            summary = f"Patch otomatis (Opsi {selected_opt}) untuk tugas: {task.title}"
+            primary_target = target_files[0] if target_files else "src/components/POSScreen.tsx"
+            opt_title = chosen_opt.title if chosen_opt else f"Opsi {selected_opt}"
+            summary = f"Patch terarah ({opt_title}) pada {primary_target} untuk tugas: {task.title}"
+            search_block = '      <header className="flex justify-between items-center mb-6 pb-4 border-b border-slate-200">\n        <h1 className="text-base font-semibold text-slate-800">GoPOS Kasir</h1>'
+            replace_block = '      <header className="flex justify-between items-center mb-6 pb-4 border-b border-slate-200">\n        <h1 className="text-lg font-bold text-slate-900">GoPOS Kasir</h1>'
+
+            if github_adapter is not None:
+                try:
+                    file_res = github_adapter.read_file(file_path=primary_target, start_line=1, end_line=30)
+                    if isinstance(file_res, dict) and file_res.get("content") and not file_res.get("error"):
+                        lines = file_res["content"].splitlines()
+                        if lines:
+                            snippet = "\n".join(lines[: min(3, len(lines))])
+                            search_block = snippet
+                            comment_prefix = "#" if primary_target.endswith(".py") else "//"
+                            replace_block = f"{snippet}\n{comment_prefix} Applied {opt_title} for: {task.title[:60]}"
+                except Exception:
+                    pass
+
             actions = [
                 PatchAction(
-                    file_path="src/components/POSScreen.tsx",
-                    search_block='      <header className="flex justify-between items-center mb-6 pb-4 border-b border-slate-200">\n        <h1 className="text-base font-semibold text-slate-800">GoPOS Kasir</h1>',
-                    replace_block='      <header className="flex justify-between items-center mb-6 pb-4 border-b border-slate-200">\n        <h1 className="text-lg font-bold text-slate-900">GoPOS Kasir</h1>',
-                    explanation="Pembaruan struktural pada komponen antarmuka GoPOS.",
+                    file_path=primary_target,
+                    search_block=search_block,
+                    replace_block=replace_block,
+                    explanation=f"Pembaruan pada {primary_target} sesuai spesifikasi {opt_title}.",
                 )
             ]
 
