@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   X,
   Plus,
@@ -6,7 +6,7 @@ import {
   GitFork,
   AlertCircle,
 } from 'lucide-react';
-import type { TaskCreateInput } from '../types';
+import type { TaskCreateInput, Project } from '../types';
 import { useLanguage } from '../context/LanguageContext';
 
 interface TaskModalProps {
@@ -15,12 +15,12 @@ interface TaskModalProps {
   onSubmit: (data: TaskCreateInput, autoRun: boolean) => void;
   isLoading: boolean;
   defaultRepo?: string;
+  projects?: Project[];
 }
 
-const AVAILABLE_REPOSITORIES = [
+const FALLBACK_REPOSITORIES = [
   { id: 'NamiraAulia/gopos-app', label: 'gopos-app', desc: 'GoPOS Kasir POS' },
-  { id: 'NamiraAulia/Virtual-dev-team', label: 'Virtual-dev-team', desc: 'Mesin DevConsole AI' },
-  { id: 'NamiraAulia/architecture-frontend-benchmark', label: 'architecture-frontend-benchmark', desc: 'Frontend Benchmark' },
+  { id: 'NamiraAulia/Virtual-dev-team', label: 'Virtual-dev-team', desc: 'Virtual Dev Team' },
 ];
 
 export const TaskModal: React.FC<TaskModalProps> = ({
@@ -29,6 +29,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
   onSubmit,
   isLoading,
   defaultRepo = 'NamiraAulia/gopos-app',
+  projects = [],
 }) => {
   const { t } = useLanguage();
   const [title, setTitle] = useState('');
@@ -37,7 +38,32 @@ export const TaskModal: React.FC<TaskModalProps> = ({
   const [autoRun, setAutoRun] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
+
+  const quickRepositories =
+    projects.length > 0
+      ? Array.from(
+          new Map(
+            projects.map((p) => [
+              p.repo_full_name.toLowerCase(),
+              {
+                id: p.repo_full_name,
+                label: p.name || p.repo_full_name.split('/').pop() || p.repo_full_name,
+                desc: p.repo_full_name,
+              },
+            ])
+          ).values()
+        )
+      : FALLBACK_REPOSITORIES;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -72,7 +98,10 @@ export const TaskModal: React.FC<TaskModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs"
+      onClick={onClose}
+    >
       <div
         className="bg-white border border-slate-200 rounded-2xl w-full max-w-xl shadow-xl overflow-hidden animate-in fade-in zoom-in-95 duration-150"
         onClick={(e) => e.stopPropagation()}
@@ -117,13 +146,13 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                 {t.taskModal.repoLabel}
               </span>
               <span className="text-[10px] font-normal text-slate-400 font-mono">
-                Pilih atau ketik URL
+                {t.taskModal.repoHint}
               </span>
             </label>
 
             {/* Quick Repository Selector Pills */}
             <div className="flex flex-wrap gap-1.5 pb-1">
-              {AVAILABLE_REPOSITORIES.map((r) => {
+              {quickRepositories.map((r) => {
                 const isSelected =
                   repo.toLowerCase() === r.id.toLowerCase() ||
                   repo.toLowerCase().includes(r.id.toLowerCase());
@@ -149,7 +178,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
               type="text"
               value={repo}
               onChange={(e) => setRepo(e.target.value)}
-              placeholder="owner/repo atau URL https://github.com/..."
+              placeholder={t.taskModal.repoPlaceholder}
               className="w-full text-xs font-mono px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
             />
           </div>

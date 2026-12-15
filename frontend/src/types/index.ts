@@ -54,6 +54,20 @@ export interface VerificationBreakdown {
     window_minutes?: number;
     merged_sha?: string;
   } | null;
+  policy_decision?: {
+    decision?: 'auto_approve' | 'human_review' | 'blocked' | string;
+    risk_level?: string;
+    reasons?: string[];
+    policy_version?: string;
+  } | null;
+  sandbox?: {
+    passed?: boolean;
+    command?: string;
+    exit_code?: number;
+    duration_ms?: number;
+    summary?: string;
+    repair_attempts?: number;
+  } | null;
 }
 
 export interface Task {
