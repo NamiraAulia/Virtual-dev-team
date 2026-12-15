@@ -22,6 +22,7 @@ from app.domain.task import TaskRecord
 
 _SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("OpenAI/Stripe-style secret key", re.compile(r"\bsk-[A-Za-z0-9]{16,}\b")),
+    ("FreePI API key", re.compile(r"\bak_[A-Za-z0-9]{20,}\b")),
     ("GitHub personal access token", re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b")),
     ("Google API key", re.compile(r"\bAIza[0-9A-Za-z\-_]{20,}\b")),
     ("AWS access key ID", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),

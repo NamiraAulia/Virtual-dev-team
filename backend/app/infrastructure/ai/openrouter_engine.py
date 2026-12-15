@@ -34,6 +34,52 @@ logger = logging.getLogger(__name__)
 
 OPENROUTER_API_URL = "https://openrouter.ai/api/v1/chat/completions"
 
+
+def normalize_chat_completions_url(base_url: str | None) -> str:
+    """Turn an OpenAI-compatible base URL (e.g. `https://inference.freepi.ai/v1`) into `/chat/completions`."""
+    if not base_url or not base_url.strip():
+        return OPENROUTER_API_URL
+    cleaned = base_url.strip().rstrip("/")
+    if cleaned.endswith("/chat/completions"):
+        return cleaned
+    return f"{cleaned}/chat/completions"
+
+
+async def call_openai_compatible_chat(
+    *,
+    api_key: str,
+    base_url: str | None,
+    model: str,
+    system_instruction: str,
+    user_prompt: str,
+    temperature: float = 0.0,
+    timeout: float = 90.0,
+) -> str:
+    """Single-turn helper for OpenAI-compatible `/chat/completions` endpoints (e.g. FreePI DeepSeek)."""
+    url = normalize_chat_completions_url(base_url)
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+    }
+    payload = {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": system_instruction},
+            {"role": "user", "content": user_prompt},
+        ],
+        "temperature": temperature,
+    }
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        resp = await client.post(url, headers=headers, json=payload)
+        if resp.status_code != 200:
+            raise RuntimeError(f"OpenAI-compatible API error {resp.status_code}: {resp.text[:300]}")
+        data = resp.json()
+    choices = data.get("choices") or []
+    if not choices:
+        raise RuntimeError("OpenAI-compatible API returned empty choices")
+    content = (choices[0].get("message") or {}).get("content") or ""
+    return str(content).strip()
+
 SYSTEM_INSTRUCTION = """You are an elite Autonomous Software Maintenance AI Engineer.
 Your mission is to investigate an issue or task in a GitHub repository, identify the root cause, and propose a precise search-and-replace patch.
 
@@ -82,14 +128,17 @@ class OpenRouterEngine:
         api_key: str,
         github_adapter: GitHubAdapter,
         model_name: str | None = None,
+        base_url: str | None = None,
     ) -> None:
         self._api_key = api_key
         self._github = github_adapter
         self.model_name = model_name or self.DEFAULT_MODEL
+        self.api_url = normalize_chat_completions_url(base_url)
         logger.info(
-            "OpenRouterEngine initialized for repo '%s' with model '%s'",
+            "OpenRouterEngine initialized for repo '%s' with model '%s' (endpoint=%s)",
             github_adapter.repo_full_name,
             self.model_name,
+            self.api_url,
         )
 
     def _get_tools_schema(self) -> list[dict[str, Any]]:
@@ -173,10 +222,11 @@ class OpenRouterEngine:
     ) -> dict[str, Any]:
         headers = {
             "Authorization": f"Bearer {self._api_key}",
-            "HTTP-Referer": "http://localhost:5173",
-            "X-Title": "Virtual Dev Team",
             "Content-Type": "application/json",
         }
+        if "openrouter.ai" in self.api_url:
+            headers["HTTP-Referer"] = "http://localhost:5173"
+            headers["X-Title"] = "Virtual Dev Team"
         payload: dict[str, Any] = {
             "model": self.model_name,
             "messages": messages,
@@ -187,10 +237,10 @@ class OpenRouterEngine:
             payload["tool_choice"] = "auto"
 
         async with httpx.AsyncClient(timeout=90.0) as client:
-            resp = await client.post(OPENROUTER_API_URL, headers=headers, json=payload)
+            resp = await client.post(self.api_url, headers=headers, json=payload)
             if resp.status_code != 200:
-                logger.error("OpenRouter API error (%d): %s", resp.status_code, resp.text)
-                raise RuntimeError(f"OpenRouter API error {resp.status_code}: {resp.text}")
+                logger.error("OpenAI-compatible API error (%d): %s", resp.status_code, resp.text)
+                raise RuntimeError(f"OpenAI-compatible API error {resp.status_code}: {resp.text}")
             return resp.json()
 
     def _extract_text_tool_calls(self, content: str) -> list[dict[str, Any]]:

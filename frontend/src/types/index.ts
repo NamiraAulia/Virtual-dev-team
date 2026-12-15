@@ -6,6 +6,9 @@ export type TaskStatus =
   | 'patch_ready'
   | 'approved'
   | 'pr_created'
+  | 'merged_deploying'
+  | 'healed_verified'
+  | 'auto_rolled_back'
   | 'rejected'
   | 'failed';
 
@@ -31,6 +34,26 @@ export interface VerificationBreakdown {
   checks_total: number;
   error_message?: string | null;
   qa_review?: QAReviewReport | null;
+  auto_merge?: {
+    merged_sha?: string;
+    branch?: string;
+    check_name?: string;
+    pr_number?: number;
+    merged_at?: string;
+  } | null;
+  auto_rollback?: {
+    reverted_sha?: string;
+    revert_sha?: string;
+    error_title?: string;
+    culprit?: string;
+    match_reason?: string;
+    rolled_back_at?: string;
+  } | null;
+  watchdog_verified?: {
+    verified_at?: string;
+    window_minutes?: number;
+    merged_sha?: string;
+  } | null;
 }
 
 export interface Task {
@@ -234,6 +257,10 @@ export interface KPIMetrics {
   ci_self_heal_events: number;
   pr_review_events: number;
   episodic_memories_count: number;
+  auto_merged_count?: number;
+  healed_verified_count?: number;
+  auto_rolled_back_count?: number;
+  autonomous_success_rate_pct?: number;
 }
 
 export interface KPISummaryResponse {

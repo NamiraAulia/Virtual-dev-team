@@ -97,6 +97,9 @@ export const PlanViewer: React.FC<PlanViewerProps> = ({
     task.status === 'approved' ||
     task.status === 'patch_ready' ||
     task.status === 'pr_created' ||
+    task.status === 'merged_deploying' ||
+    task.status === 'healed_verified' ||
+    task.status === 'auto_rolled_back' ||
     Boolean(plan.selected_option);
   const isRejected = task.status === 'rejected';
 

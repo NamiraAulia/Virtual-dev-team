@@ -5,6 +5,7 @@ export interface ModelOption {
 }
 
 export const AVAILABLE_MODELS: ModelOption[] = [
+  { id: "deepseek-v4.1-flash", name: "DeepSeek v4.1 Flash", quotaTag: "FreePI Fast" },
   { id: "gemini-flash-latest", name: "Gemini Flash", quotaTag: "Fast & Reliable" },
   { id: "gemini-flash-lite-latest", name: "Gemini Flash Lite", quotaTag: "Low Latency" },
   { id: "gemini-2.5-flash", name: "Gemini 2.5 Flash", quotaTag: "Balanced" },

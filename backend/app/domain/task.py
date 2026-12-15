@@ -23,6 +23,9 @@ class TaskStatus(str, Enum):
     PATCH_READY = "patch_ready"
     APPROVED = "approved"
     PR_CREATED = "pr_created"
+    MERGED_DEPLOYING = "merged_deploying"
+    HEALED_VERIFIED = "healed_verified"
+    AUTO_ROLLED_BACK = "auto_rolled_back"
     REJECTED = "rejected"
 
 

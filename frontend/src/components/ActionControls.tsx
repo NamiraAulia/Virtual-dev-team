@@ -64,7 +64,10 @@ export const ActionControls: React.FC<ActionControlsProps> = ({
 
   const isProposed = task.status === 'proposed';
   const isExploring = task.status === 'exploring';
-  const isPrDeployed = task.status === 'pr_created';
+  const isPrDeployed =
+    task.status === 'pr_created' ||
+    task.status === 'merged_deploying' ||
+    task.status === 'healed_verified';
   const isPlanReady = task.status === 'plan_ready';
   const isPlanApprovedAwaitingPatch = task.status === 'approved' && patches.length === 0;
   const isRejected = task.status === 'rejected';

@@ -24,12 +24,14 @@ class TestVercelEntrypoint(unittest.TestCase):
         self.assertTrue(hasattr(module, "app"))
         self.assertIsInstance(module.app, FastAPI)
 
+        from tests._auth_helper import auth_headers
+
         client = TestClient(module.app)
         health = client.get("/api/v1/health")
         self.assertEqual(health.status_code, 200)
         self.assertEqual(health.json().get("status"), "ok")
 
-        kpi = client.get("/api/v1/kpi/summary")
+        kpi = client.get("/api/v1/kpi/summary", headers=auth_headers())
         self.assertEqual(kpi.status_code, 200)
         self.assertIn("metrics", kpi.json())
 

@@ -51,6 +51,8 @@ const Office2DFullPage = lazy(() =>
   })),
 );
 import type { SidebarTab } from "./components/Sidebar";
+import { LoginGate } from "./components/LoginGate";
+import { AuthProvider } from "./context/AuthContext";
 import { LanguageProvider, useLanguage } from "./context/LanguageContext";
 
 const queryClient = new QueryClient({
@@ -732,6 +734,9 @@ function DashboardContent() {
                   (taskItem) =>
                     taskItem.status === "approved" ||
                     taskItem.status === "pr_created" ||
+                    taskItem.status === "merged_deploying" ||
+                    taskItem.status === "healed_verified" ||
+                    taskItem.status === "auto_rolled_back" ||
                     taskItem.pr_number,
                 ).length === 0 ? (
                   <div className="py-8 text-center text-xs text-slate-400 font-mono">
@@ -743,6 +748,9 @@ function DashboardContent() {
                       (taskItem) =>
                         taskItem.status === "approved" ||
                         taskItem.status === "pr_created" ||
+                        taskItem.status === "merged_deploying" ||
+                        taskItem.status === "healed_verified" ||
+                        taskItem.status === "auto_rolled_back" ||
                         taskItem.pr_number,
                     )
                     .map((taskItem) => (
@@ -823,7 +831,11 @@ export function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <LanguageProvider>
-        <DashboardContent />
+        <AuthProvider>
+          <LoginGate>
+            <DashboardContent />
+          </LoginGate>
+        </AuthProvider>
       </LanguageProvider>
     </QueryClientProvider>
   );

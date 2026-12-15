@@ -462,7 +462,14 @@ class SupabaseClient:
         for task in self.list_tasks(project_id=project_id):
             if (
                 task.fingerprint == fingerprint
-                and task.status not in (TaskStatus.REJECTED, TaskStatus.PR_CREATED)
+                and task.status
+                not in (
+                    TaskStatus.REJECTED,
+                    TaskStatus.PR_CREATED,
+                    TaskStatus.MERGED_DEPLOYING,
+                    TaskStatus.HEALED_VERIFIED,
+                    TaskStatus.AUTO_ROLLED_BACK,
+                )
             ):
                 return task
         return None

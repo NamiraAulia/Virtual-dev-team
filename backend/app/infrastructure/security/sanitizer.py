@@ -14,8 +14,9 @@ class DataSanitizer:
         # 1. Bearer / Authorization Tokens
         (re.compile(r"(?i)bearer\s+[a-zA-Z0-9_\-\.]{15,}", re.IGNORECASE), "Bearer [REDACTED_TOKEN]"),
         
-        # 2. Common AI & Provider API Keys (OpenAI, Gemini, GitHub, AWS, Stripe)
+        # 2. Common AI & Provider API Keys (OpenAI, FreePI, Gemini, GitHub, AWS, Stripe)
         (re.compile(r"sk-[a-zA-Z0-9_\-]{20,}", re.IGNORECASE), "[REDACTED_OPENAI_KEY]"),
+        (re.compile(r"\bak_[a-zA-Z0-9]{20,}\b"), "[REDACTED_FREEPI_KEY]"),
         (re.compile(r"AIza[0-9A-Za-z\-_]{30,}", re.IGNORECASE), "[REDACTED_GEMINI_KEY]"),
         (re.compile(r"(?:ghp|gho|ghu|ghs|ghr)_[a-zA-Z0-9]{30,}", re.IGNORECASE), "[REDACTED_GITHUB_TOKEN]"),
         (re.compile(r"AKIA[0-9A-Z]{16}", re.IGNORECASE), "[REDACTED_AWS_KEY]"),

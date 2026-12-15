@@ -22,9 +22,12 @@ from app.config import Settings, get_settings
 from app.domain.episodic_memory import EpisodicMemoryCreate
 from app.domain.task import TaskCreate, TaskRecord, TaskStatus
 from app.domain.task_log import TaskLogEntry
+from app.infrastructure.ai.safety_guard import evaluate_self_healing_safety
 from app.infrastructure.database.supabase_client import SupabaseClient
+from app.infrastructure.github.adapter import GitHubAdapter
 from app.infrastructure.queue.task_queue import PRIORITY_HIGH, PRIORITY_NORMAL, task_queue
 from app.infrastructure.security.sanitizer import DataSanitizer
+from app.use_cases.episodic_memory_recorder import record_ci_failure_memory
 from app.use_cases.patch_generator import PatchGeneratorUseCase
 
 logger = logging.getLogger(__name__)
@@ -115,15 +118,158 @@ def _schedule_self_healing_patch(
     bg_task.add_done_callback(_background_tasks.discard)
 
 
+async def _handle_check_run_success(
+    payload: dict[str, Any],
+    check_run: dict[str, Any],
+    db: SupabaseClient,
+    settings: Settings,
+) -> GitHubWebhookResponse:
+    """Auto-merge eligible `ai-auto/*` PRs when GitHub CI check_run passes."""
+    repo_full_name = payload.get("repository", {}).get("full_name", settings.target_repo)
+    check_name = DataSanitizer.sanitize_text(check_run.get("name", "CI Check"))
+    pr_entries = [pr for pr in (check_run.get("pull_requests") or []) if isinstance(pr, dict) and pr.get("number") is not None]
+    pr_numbers = [int(pr["number"]) for pr in pr_entries]
+
+    if not pr_numbers:
+        return GitHubWebhookResponse(
+            status="ignored",
+            message=f"check_run '{check_name}' succeeded with no associated pull_requests.",
+        )
+
+    existing = _find_task_by_pr(db, repo_full_name, pr_numbers)
+    if not existing or existing.status != TaskStatus.PR_CREATED:
+        return GitHubWebhookResponse(
+            status="ignored",
+            message="No active PR_CREATED task matched for auto-merge.",
+            task_id=existing.id if existing else None,
+        )
+
+    if not bool(getattr(settings, "autonomous_mode", False)) or not bool(getattr(settings, "autonomous_auto_merge", False)):
+        return GitHubWebhookResponse(
+            status="ignored",
+            message="Auto-merge is disabled (requires autonomous_mode=true and autonomous_auto_merge=true).",
+            task_id=existing.id,
+        )
+
+    if bool(getattr(settings, "read_only_mode", False)):
+        return GitHubWebhookResponse(
+            status="halted_by_safety_guard",
+            message="Read-only mode (Mode Intip) is active; auto-merge is disabled.",
+            task_id=existing.id,
+        )
+
+    head_branch = (
+        (check_run.get("check_suite") or {}).get("head_branch")
+        or (pr_entries[0].get("head") or {}).get("ref")
+        or ""
+    )
+    if head_branch and not head_branch.startswith("ai-auto/"):
+        return GitHubWebhookResponse(
+            status="ignored",
+            message=f"Branch '{head_branch}' is not 'ai-auto/*'; skipping auto-merge.",
+            task_id=existing.id,
+        )
+
+    vb = dict(existing.verification_breakdown) if existing.verification_breakdown else {}
+    policy_decision = vb.get("policy_decision") or {}
+    if policy_decision.get("decision") != "auto_approve":
+        return GitHubWebhookResponse(
+            status="ignored",
+            message=f"PolicyDecision is '{policy_decision.get('decision')}'; auto-merge requires 'auto_approve'.",
+            task_id=existing.id,
+        )
+
+    stored_safety = vb.get("safety_verdict") or {}
+    if stored_safety and stored_safety.get("allowed") is False:
+        return GitHubWebhookResponse(
+            status="halted_by_safety_guard",
+            message=f"Stored SafetyVerdict disallowed auto-merge ({stored_safety.get('halted_by')}).",
+            task_id=existing.id,
+        )
+
+    safety = evaluate_self_healing_safety(db, existing.id, settings)
+    step_num = len(db.get_logs_by_task(existing.id)) + 1
+    if not safety.allowed:
+        db.append_log(
+            TaskLogEntry(
+                task_id=existing.id,
+                step_number=step_num,
+                tool_name="autonomous_safety_halt",
+                tool_input={"halted_by": safety.halted_by, "source": "check_run_success"},
+                tool_output=safety.reason,
+                created_at=datetime.now(timezone.utc),
+            )
+        )
+        return GitHubWebhookResponse(
+            status="halted_by_safety_guard",
+            message=safety.reason,
+            task_id=existing.id,
+        )
+
+    pr_number = existing.pr_number or pr_numbers[0]
+    adapter = GitHubAdapter(
+        repo_full_name=repo_full_name,
+        token=settings.github_personal_access_token,
+        read_only_mode=settings.read_only_mode,
+    )
+    try:
+        merge_res = adapter.merge_pull_request(pr_number=pr_number, merge_method="squash")
+    except Exception as exc:
+        logger.warning("GitHub auto-merge failed for task id=%s PR #%s: %s", existing.id, pr_number, exc)
+        return GitHubWebhookResponse(
+            status="merge_failed",
+            message=f"Auto-merge failed for PR #{pr_number}: {exc}",
+            task_id=existing.id,
+        )
+
+    if not merge_res.get("merged"):
+        return GitHubWebhookResponse(
+            status="merge_failed",
+            message=merge_res.get("message") or f"GitHub did not merge PR #{pr_number}.",
+            task_id=existing.id,
+        )
+
+    vb["auto_merge"] = {
+        "merged_sha": merge_res.get("sha", ""),
+        "branch": merge_res.get("branch", head_branch),
+        "check_name": check_name,
+        "pr_number": pr_number,
+        "merged_at": datetime.now(timezone.utc).isoformat(),
+    }
+    db.update_task_status(
+        existing.id,
+        TaskStatus.MERGED_DEPLOYING,
+        verification_breakdown=vb,
+    )
+    db.append_log(
+        TaskLogEntry(
+            task_id=existing.id,
+            step_number=step_num,
+            tool_name="github_auto_merge",
+            tool_input={"pr_number": pr_number, "check_name": check_name, "merged_sha": merge_res.get("sha", "")},
+            tool_output=f"Auto-merged PR #{pr_number} (sha={merge_res.get('sha', '')}); status -> merged_deploying.",
+            created_at=datetime.now(timezone.utc),
+        )
+    )
+    return GitHubWebhookResponse(
+        status="auto_merged",
+        message=f"PR #{pr_number} auto-merged (sha={merge_res.get('sha', '')}); monitoring post-deploy.",
+        task_id=existing.id,
+    )
+
+
 async def _handle_check_run(
     payload: dict[str, Any],
     db: SupabaseClient,
     settings: Settings,
 ) -> GitHubWebhookResponse:
-    """Handle GitHub Actions check_run failure for closed-loop CI self-healing."""
+    """Handle GitHub Actions check_run completion (success -> auto-merge, failure -> self-healing)."""
     action = payload.get("action", "")
     check_run = payload.get("check_run", {})
     conclusion = (check_run.get("conclusion") or "").lower()
+
+    if action == "completed" and conclusion == "success":
+        return await _handle_check_run_success(payload, check_run, db, settings)
 
     if action != "completed" or conclusion not in ("failure", "timed_out", "action_required"):
         return GitHubWebhookResponse(
@@ -152,6 +298,7 @@ async def _handle_check_run(
 
     existing = _find_task_by_pr(db, repo_full_name, pr_numbers)
     if existing:
+        safety = evaluate_self_healing_safety(db, existing.id, settings)
         step_num = len(db.get_logs_by_task(existing.id)) + 1
         db.append_log(
             TaskLogEntry(
@@ -163,6 +310,29 @@ async def _handle_check_run(
                 created_at=datetime.now(timezone.utc),
             )
         )
+        record_ci_failure_memory(
+            db,
+            existing,
+            check_name=check_name,
+            failure_title=failure_title,
+            failure_summary=failure_summary,
+        )
+        if not safety.allowed:
+            db.append_log(
+                TaskLogEntry(
+                    task_id=existing.id,
+                    step_number=step_num + 1,
+                    tool_name="autonomous_safety_halt",
+                    tool_input={"halted_by": safety.halted_by, "source": "check_run"},
+                    tool_output=safety.reason,
+                    created_at=datetime.now(timezone.utc),
+                )
+            )
+            return GitHubWebhookResponse(
+                status="halted_by_safety_guard",
+                message=safety.reason,
+                task_id=existing.id,
+            )
         if db.get_plan(existing.id):
             db.update_task_status(existing.id, TaskStatus.APPROVED)
             _schedule_self_healing_patch(existing.id, db, settings)
@@ -242,6 +412,7 @@ async def _handle_pull_request_review(
     )
 
     if existing:
+        safety = evaluate_self_healing_safety(db, existing.id, settings)
         step_num = len(db.get_logs_by_task(existing.id)) + 1
         db.append_log(
             TaskLogEntry(
@@ -253,6 +424,22 @@ async def _handle_pull_request_review(
                 created_at=datetime.now(timezone.utc),
             )
         )
+        if not safety.allowed:
+            db.append_log(
+                TaskLogEntry(
+                    task_id=existing.id,
+                    step_number=step_num + 1,
+                    tool_name="autonomous_safety_halt",
+                    tool_input={"halted_by": safety.halted_by, "source": "pull_request_review"},
+                    tool_output=safety.reason,
+                    created_at=datetime.now(timezone.utc),
+                )
+            )
+            return GitHubWebhookResponse(
+                status="halted_by_safety_guard",
+                message=safety.reason,
+                task_id=existing.id,
+            )
         if db.get_plan(existing.id):
             db.update_task_status(existing.id, TaskStatus.APPROVED)
             _schedule_self_healing_patch(existing.id, db, settings)

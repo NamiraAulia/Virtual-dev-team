@@ -381,8 +381,8 @@ class GitHubAdapter:
         """Create a new 'ai-fix/*' branch from base (never touches main directly)."""
         if self.read_only_mode:
             raise PermissionError("Read-only mode (Mode Intip): create_branch is disabled.")
-        if not branch_name.startswith("ai-fix/"):
-            raise ValueError("Safety guardrail: branch_name must start with 'ai-fix/'.")
+        if not branch_name.startswith(("ai-fix/", "ai-auto/")):
+            raise ValueError("Safety guardrail: branch_name must start with 'ai-fix/' or 'ai-auto/'.")
         if self._offline_mode or not self._repo:
             return branch_name
 
@@ -404,8 +404,8 @@ class GitHubAdapter:
         """Commit PatchAction changes onto an 'ai-fix/*' branch."""
         if self.read_only_mode:
             raise PermissionError("Read-only mode (Mode Intip): commit_changes is disabled.")
-        if not branch.startswith("ai-fix/"):
-            raise ValueError("Safety guardrail: commits are only allowed on 'ai-fix/*' branches.")
+        if not branch.startswith(("ai-fix/", "ai-auto/")):
+            raise ValueError("Safety guardrail: commits are only allowed on 'ai-fix/*' or 'ai-auto/*' branches.")
         if self._offline_mode or not self._repo:
             return "mock-commit-sha"
 
@@ -450,8 +450,8 @@ class GitHubAdapter:
         """Open a Draft Pull Request from 'ai-fix/*' into base (never auto-merges)."""
         if self.read_only_mode:
             raise PermissionError("Read-only mode (Mode Intip): create_pull_request is disabled.")
-        if not branch.startswith("ai-fix/"):
-            raise ValueError("Safety guardrail: PR head branch must start with 'ai-fix/'.")
+        if not branch.startswith(("ai-fix/", "ai-auto/")):
+            raise ValueError("Safety guardrail: PR head branch must start with 'ai-fix/' or 'ai-auto/'.")
         if self._offline_mode or not self._repo:
             return f"https://github.com/{self.repo_full_name}/pull/1"
 
@@ -470,6 +470,126 @@ class GitHubAdapter:
                 for existing_pr in pulls:
                     return existing_pr.html_url
             raise
+
+    def merge_pull_request(
+        self,
+        pr_number: int,
+        merge_method: str = "squash",
+        commit_title: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Squash-and-merge an `ai-auto/*` Pull Request after CI & policy gates pass."""
+        if self.read_only_mode:
+            raise PermissionError("Read-only mode (Mode Intip): merge_pull_request is disabled.")
+        if self._offline_mode or not self._repo:
+            return {
+                "merged": True,
+                "sha": f"mock-merge-sha-{pr_number}",
+                "branch": "ai-auto/offline",
+                "message": "Offline mock squash merge",
+            }
+
+        pr = self._repo.get_pull(pr_number)
+        head_ref = getattr(getattr(pr, "head", None), "ref", "") or ""
+        if not head_ref.startswith("ai-auto/"):
+            raise ValueError(
+                f"Safety guardrail: auto-merge is only allowed for 'ai-auto/*' branches (got '{head_ref}')."
+            )
+
+        if getattr(pr, "draft", False) and hasattr(pr, "mark_ready_for_review"):
+            pr.mark_ready_for_review()
+
+        title = commit_title or f"chore(auto-merge): PR #{pr_number} ({head_ref})"
+        result = pr.merge(merge_method=merge_method, commit_title=title)
+        return {
+            "merged": bool(getattr(result, "merged", False)),
+            "sha": getattr(result, "sha", "") or "",
+            "branch": head_ref,
+            "message": getattr(result, "message", "") or "",
+        }
+
+    def revert_commit(
+        self,
+        commit_sha: str,
+        base_branch: str = "main",
+        reason: str = "",
+    ) -> dict[str, Any]:
+        """Revert a merged commit on base_branch by restoring each changed file to its parent state."""
+        if self.read_only_mode:
+            raise PermissionError("Read-only mode (Mode Intip): revert_commit is disabled.")
+        if not commit_sha or not commit_sha.strip():
+            raise ValueError("commit_sha is required for revert_commit.")
+        if self._offline_mode or not self._repo:
+            return {
+                "reverted": True,
+                "revert_sha": f"mock-revert-{commit_sha[:8]}",
+                "files_reverted": 0,
+                "base_branch": base_branch,
+            }
+
+        commit = self._repo.get_commit(commit_sha)
+        parents = getattr(commit, "parents", None) or []
+        if not parents:
+            raise ValueError(f"Cannot revert commit '{commit_sha}': no parent commit found.")
+        parent_sha = parents[0].sha
+        commit_files = list(getattr(commit, "files", None) or [])
+        if not commit_files:
+            return {
+                "reverted": False,
+                "revert_sha": "",
+                "files_reverted": 0,
+                "base_branch": base_branch,
+            }
+
+        revert_msg = f"revert: auto-rollback {commit_sha[:8]}"
+        if reason:
+            revert_msg = f"{revert_msg} ({reason[:120]})"
+
+        last_sha = ""
+        files_reverted = 0
+        for f in commit_files:
+            file_path = f.filename
+            status = getattr(f, "status", "modified")
+            if status == "added":
+                current = self._repo.get_contents(file_path, ref=base_branch)
+                res = self._repo.delete_file(
+                    path=file_path,
+                    message=revert_msg,
+                    sha=current.sha,
+                    branch=base_branch,
+                )
+                last_sha = res["commit"].sha
+                files_reverted += 1
+            else:
+                prev = self._repo.get_contents(file_path, ref=parent_sha)
+                prev_content = base64.b64decode(prev.content).decode("utf-8", errors="replace")
+                try:
+                    current = self._repo.get_contents(file_path, ref=base_branch)
+                    res = self._repo.update_file(
+                        path=file_path,
+                        message=revert_msg,
+                        content=prev_content,
+                        sha=current.sha,
+                        branch=base_branch,
+                    )
+                except GithubException as e:
+                    if e.status == 404:
+                        res = self._repo.create_file(
+                            path=file_path,
+                            message=revert_msg,
+                            content=prev_content,
+                            branch=base_branch,
+                        )
+                    else:
+                        raise
+                last_sha = res["commit"].sha
+                files_reverted += 1
+
+        return {
+            "reverted": files_reverted > 0,
+            "revert_sha": last_sha,
+            "files_reverted": files_reverted,
+            "base_branch": base_branch,
+        }
 
     def get_head_commit_sha(self, branch: str = "main") -> str:
         """Return the latest commit SHA on the target branch (or mock SHA offline)."""

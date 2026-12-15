@@ -67,6 +67,24 @@ const statusConfig: Record<
     border: 'border-emerald-200',
     icon: <CheckCircle2 className="w-3 h-3 text-emerald-600" />,
   },
+  merged_deploying: {
+    bg: 'bg-cyan-50',
+    text: 'text-cyan-700',
+    border: 'border-cyan-200',
+    icon: <RotateCw className="w-3 h-3 text-cyan-600 animate-spin" />,
+  },
+  healed_verified: {
+    bg: 'bg-emerald-100',
+    text: 'text-emerald-800',
+    border: 'border-emerald-300',
+    icon: <CheckCircle2 className="w-3 h-3 text-emerald-700" />,
+  },
+  auto_rolled_back: {
+    bg: 'bg-orange-50',
+    text: 'text-orange-700',
+    border: 'border-orange-200',
+    icon: <AlertCircle className="w-3 h-3 text-orange-600" />,
+  },
   rejected: {
     bg: 'bg-rose-50',
     text: 'text-rose-700',

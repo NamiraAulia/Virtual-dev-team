@@ -2,6 +2,7 @@ import unittest
 from datetime import datetime, timezone
 from unittest.mock import MagicMock
 from fastapi.testclient import TestClient
+from tests._auth_helper import auth_headers
 
 from app.config import Settings, get_settings
 from app.domain.patch import PatchAction, PatchRecord, PatchSet
@@ -12,7 +13,7 @@ from app.main import app
 from app.presentation.api_v1.tasks import get_db
 from app.use_cases.patch_export import generate_unified_patch
 
-client = TestClient(app)
+client = TestClient(app, headers=auth_headers())
 
 
 class TestModeIntipReadOnly(unittest.TestCase):

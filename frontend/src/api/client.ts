@@ -1,4 +1,8 @@
 import axios from "axios";
+import {
+  getSyncAccessToken,
+  getValidAccessToken,
+} from "../infrastructure/auth/supabaseAuth";
 import type {
   Task,
   TaskDetail,
@@ -28,6 +32,61 @@ export const apiClient = axios.create({
   },
   timeout: 120000, // 2 minutes default timeout
 });
+
+apiClient.interceptors.request.use(async (config) => {
+  const token = await getValidAccessToken();
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`;
+  }
+  return config;
+});
+
+apiClient.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    const status = error?.response?.status;
+    const url: string = error?.config?.url || "";
+    if (
+      status === 401 &&
+      typeof window !== "undefined" &&
+      !url.includes("/auth/me") &&
+      !url.includes("/auth/config")
+    ) {
+      window.dispatchEvent(new CustomEvent("patchops:unauthorized"));
+    }
+    return Promise.reject(error);
+  },
+);
+
+export interface AuthConfigResponse {
+  login_required: boolean;
+  supabase_login_enabled: boolean;
+  api_key_enabled: boolean;
+}
+
+export interface WhoAmIResponse {
+  kind: "owner" | "api_key" | "cron" | "dev";
+  subject: string;
+  user_id?: string | null;
+}
+
+export interface SafetyStatusResponse {
+  autonomous_mode: boolean;
+  autonomous_auto_merge: boolean;
+  kill_switch_engaged: boolean;
+  env_kill_switch: boolean;
+  runtime_kill_switch: boolean;
+  kill_switch_source?: string | null;
+  updated_by?: string | null;
+  reason?: string | null;
+  updated_at?: string | null;
+  daily_tokens: number;
+  daily_cost_usd: number;
+  daily_budget_usd: number;
+  budget_tripped: boolean;
+  task_max_tokens: number;
+  max_loop_cycles: number;
+}
 
 export const api = {
   // Fetch tasks (optionally scoped by project_id)
@@ -177,7 +236,9 @@ export const api = {
 
   // Get SSE stream URL for real-time task logs
   getTaskStreamUrl: (taskId: string): string => {
-    return `${API_BASE_URL}/tasks/${taskId}/stream`;
+    const token = getSyncAccessToken();
+    const qs = token ? `?access_token=${encodeURIComponent(token)}` : "";
+    return `${API_BASE_URL}/tasks/${taskId}/stream${qs}`;
   },
 
   // Health check
@@ -289,5 +350,31 @@ export const api = {
 
   deleteEpisodicMemory: async (memoryId: string): Promise<void> => {
     await apiClient.delete(`/kpi/memories/${encodeURIComponent(memoryId)}`);
+  },
+
+  getAuthConfig: async (): Promise<AuthConfigResponse> => {
+    const response = await apiClient.get<AuthConfigResponse>("/auth/config");
+    return response.data;
+  },
+
+  getWhoAmI: async (): Promise<WhoAmIResponse> => {
+    const response = await apiClient.get<WhoAmIResponse>("/auth/me");
+    return response.data;
+  },
+
+  getSafetyStatus: async (): Promise<SafetyStatusResponse> => {
+    const response = await apiClient.get<SafetyStatusResponse>("/safety/status");
+    return response.data;
+  },
+
+  toggleKillSwitch: async (
+    engaged: boolean,
+    reason?: string,
+  ): Promise<SafetyStatusResponse> => {
+    const response = await apiClient.post<SafetyStatusResponse>(
+      "/safety/kill-switch",
+      { engaged, reason },
+    );
+    return response.data;
   },
 };

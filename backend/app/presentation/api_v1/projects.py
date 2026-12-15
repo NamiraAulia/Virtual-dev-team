@@ -19,7 +19,7 @@ from app.infrastructure.database.supabase_client import SupabaseClient
 from app.infrastructure.security.auth import verify_api_key
 from app.use_cases.repo_scanner import ScanResult, repo_scanner_use_case
 
-router = APIRouter(prefix="/api/v1/projects", tags=["projects"])
+router = APIRouter(prefix="/api/v1/projects", tags=["projects"], dependencies=[Depends(verify_api_key)])
 
 
 def get_db(settings: Settings = Depends(get_settings)) -> SupabaseClient:

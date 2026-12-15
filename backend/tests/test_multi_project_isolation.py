@@ -4,6 +4,7 @@ import os
 import tempfile
 import unittest
 from fastapi.testclient import TestClient
+from tests._auth_helper import auth_headers
 
 # Ensure minimal test environment variables before importing app
 os.environ.setdefault("GOOGLE_GENERATIVE_AI_API_KEY", "test-key")
@@ -36,7 +37,7 @@ class TestMultiProjectIsolation(unittest.TestCase):
         )
         # Force offline in-memory mode for deterministic isolated testing
         SupabaseClient._offline_mode = True
-        self.client = TestClient(app)
+        self.client = TestClient(app, headers=auth_headers())
 
     def tearDown(self) -> None:
         SupabaseClient._mem_projects.clear()

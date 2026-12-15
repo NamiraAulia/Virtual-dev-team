@@ -26,6 +26,7 @@ from app.domain.plan import ImpactAssessment, PlanOption, StandardPlan
 from app.domain.task import TaskRecord, TaskStatus
 from app.domain.task_log import TaskLogEntry
 from app.infrastructure.ai.gemini_engine import GeminiEngine, TokenMetrics
+from app.infrastructure.ai.openrouter_engine import call_openai_compatible_chat
 from app.infrastructure.events.event_bus import task_event_bus
 from app.infrastructure.github.adapter import GitHubAdapter
 from app.infrastructure.notifications.notifier import notifier
@@ -265,76 +266,119 @@ class PlanGeneratorUseCase:
             f"Detective & PM started repository investigation for '{task.title}'.",
         )
 
+        compat_key = getattr(settings, "openai_compatible_api_key", None)
+        compat_base_url = getattr(settings, "openai_compatible_base_url", "https://inference.freepi.ai/v1")
+        compat_default_model = getattr(settings, "openai_compatible_model", "deepseek-v4.1-flash")
+        is_compat_target = bool(
+            target_model.startswith("deepseek-")
+            or target_model.startswith("freepi/")
+            or target_model == compat_default_model
+        )
+
         try:
-            client = genai.Client(api_key=settings.google_generative_ai_api_key)
-            active_model = target_model
-            while round_count < 3:
-                round_count += 1
-                response, active_model = await self._call_gemini_with_fallback(
-                    client=client,
-                    preferred_model=active_model,
-                    contents=contents,
-                    config=config,
+            if is_compat_target:
+                if not compat_key:
+                    raise ValueError("FREEPI_API_KEY / OPENAI_COMPATIBLE_API_KEY is not configured.")
+                resolved_compat_model = (
+                    target_model.split("/", 1)[1]
+                    if target_model.startswith("freepi/")
+                    else target_model
                 )
-
-                if not response.candidates or not response.candidates[0].content:
-                    break
-
-                candidate = response.candidates[0].content
-                contents.append(candidate)
-
-                if not response.function_calls:
-                    final_text = response.text or ""
-                    break
-
-                tool_responses: list[types.Part] = []
-                for fc in response.function_calls:
-                    args = fc.args or {}
-                    norm_name = fc.name.lower().replace("_", "")
-                    if norm_name == "listdirectory":
-                        res = await asyncio.to_thread(github.list_directory, path=args.get("path", ""))
-                        await _emit_log("list_directory", {"path": args.get("path", "")}, f"Listed {len(res)} items")
-                    elif norm_name == "readfile":
-                        fp = args.get("file_path", "") or args.get("filePath", "")
-                        res = await asyncio.to_thread(
-                            github.read_file,
-                            file_path=fp,
-                            start_line=args.get("start_line") or args.get("startLine"),
-                            end_line=args.get("end_line") or args.get("endLine"),
-                        )
-                        await _emit_log("read_file", {"file_path": fp}, f"Read {fp}")
-                    elif norm_name == "searchcode":
-                        q = args.get("query", "")
-                        res = await asyncio.to_thread(github.search_code, query=q)
-                        await _emit_log("search_code", {"query": q}, f"Found {len(res)} matches")
-                    else:
-                        res = {"error": f"Unknown tool: {fc.name}"}
-
-                    tool_responses.append(
-                        types.Part.from_function_response(name=fc.name, response={"result": res})
+                final_text = await call_openai_compatible_chat(
+                    api_key=compat_key,
+                    base_url=compat_base_url,
+                    model=resolved_compat_model,
+                    system_instruction=PLAN_SYSTEM_INSTRUCTION + lang_directive,
+                    user_prompt=user_content,
+                    temperature=0.0,
+                )
+            else:
+                client = genai.Client(api_key=settings.google_generative_ai_api_key)
+                active_model = target_model
+                while round_count < 3:
+                    round_count += 1
+                    response, active_model = await self._call_gemini_with_fallback(
+                        client=client,
+                        preferred_model=active_model,
+                        contents=contents,
+                        config=config,
                     )
-                contents.append(types.Content(role="user", parts=tool_responses))
 
-            if not final_text:
-                # Force synthesis round if rounds exhausted
-                synth_resp, active_model = await self._call_gemini_with_fallback(
-                    client=client,
-                    preferred_model=active_model,
-                    contents=contents + [types.Content(role="user", parts=[types.Part.from_text(text="Formulasikan JSON Standard Plan sekarang.")])],
-                    config=types.GenerateContentConfig(temperature=0.0, system_instruction=PLAN_SYSTEM_INSTRUCTION + lang_directive),
-                )
-                final_text = synth_resp.text or ""
+                    if not response.candidates or not response.candidates[0].content:
+                        break
+
+                    candidate = response.candidates[0].content
+                    contents.append(candidate)
+
+                    if not response.function_calls:
+                        final_text = response.text or ""
+                        break
+
+                    tool_responses: list[types.Part] = []
+                    for fc in response.function_calls:
+                        args = fc.args or {}
+                        norm_name = fc.name.lower().replace("_", "")
+                        if norm_name == "listdirectory":
+                            res = await asyncio.to_thread(github.list_directory, path=args.get("path", ""))
+                            await _emit_log("list_directory", {"path": args.get("path", "")}, f"Listed {len(res)} items")
+                        elif norm_name == "readfile":
+                            fp = args.get("file_path", "") or args.get("filePath", "")
+                            res = await asyncio.to_thread(
+                                github.read_file,
+                                file_path=fp,
+                                start_line=args.get("start_line") or args.get("startLine"),
+                                end_line=args.get("end_line") or args.get("endLine"),
+                            )
+                            await _emit_log("read_file", {"file_path": fp}, f"Read {fp}")
+                        elif norm_name == "searchcode":
+                            q = args.get("query", "")
+                            res = await asyncio.to_thread(github.search_code, query=q)
+                            await _emit_log("search_code", {"query": q}, f"Found {len(res)} matches")
+                        else:
+                            res = {"error": f"Unknown tool: {fc.name}"}
+
+                        tool_responses.append(
+                            types.Part.from_function_response(name=fc.name, response={"result": res})
+                        )
+                    contents.append(types.Content(role="user", parts=tool_responses))
+
+                if not final_text:
+                    # Force synthesis round if rounds exhausted
+                    synth_resp, active_model = await self._call_gemini_with_fallback(
+                        client=client,
+                        preferred_model=active_model,
+                        contents=contents + [types.Content(role="user", parts=[types.Part.from_text(text="Formulasikan JSON Standard Plan sekarang.")])],
+                        config=types.GenerateContentConfig(temperature=0.0, system_instruction=PLAN_SYSTEM_INSTRUCTION + lang_directive),
+                    )
+                    final_text = synth_resp.text or ""
 
             plan_dict = self._parse_json_plan(final_text, task.id)
             plan = StandardPlan(**plan_dict)
         except Exception as e:
-            logger.warning("Gemini Plan generation unavailable or failed (%s). Activating deterministic architectural plan fallback.", e)
-            await _emit_log(
-                "gemini_fallback",
-                {"error": str(e)[:200]},
-                f"Gemini Plan generation failed ({str(e)[:200]}). Activated fallback plan.",
-            )
-            plan = self._generate_contextual_fallback_plan(task, language, repo_files=repo_files)
+            plan = None
+            if not is_compat_target and compat_key:
+                try:
+                    logger.info("PlanGenerator: Falling back from Gemini to OpenAI-compatible '%s'", compat_default_model)
+                    compat_text = await call_openai_compatible_chat(
+                        api_key=compat_key,
+                        base_url=compat_base_url,
+                        model=compat_default_model,
+                        system_instruction=PLAN_SYSTEM_INSTRUCTION + lang_directive,
+                        user_prompt=user_content,
+                        temperature=0.0,
+                    )
+                    plan = StandardPlan(**self._parse_json_plan(compat_text, task.id))
+                except Exception as compat_err:
+                    logger.warning("OpenAI-compatible plan fallback also failed: %s", compat_err)
+
+            if plan is None:
+                logger.warning("AI Plan generation unavailable or failed (%s). Activating deterministic architectural plan fallback.", e)
+                await _emit_log(
+                    "gemini_fallback",
+                    {"error": str(e)[:200]},
+                    f"AI Plan generation failed ({str(e)[:200]}). Activated fallback plan.",
+                )
+                plan = self._generate_contextual_fallback_plan(task, language, repo_files=repo_files)
 
         # Save to database
         db.save_plan(plan)

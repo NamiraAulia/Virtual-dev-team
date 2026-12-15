@@ -4,10 +4,11 @@ Kontrak antarmuka yang tidak boleh dilanggar tanpa sinkronisasi backend, fronten
 
 ## 1. Task State Machine
 Status valid `Task`:
-`pending` -> `exploring` -> `plan_ready` -> (`approved` | `revised` | `rejected`) -> `patch_ready` -> `pr_created` / `completed` (atau `failed`).
+`proposed` -> `pending` -> `exploring` -> `plan_ready` -> (`approved` | `revised` | `rejected`) -> `patch_ready` -> `pr_created` -> (`merged_deploying` -> (`healed_verified` | `auto_rolled_back`)) / `completed` (atau `failed`).
 - Aturan transisi: `patch_generator.py` memproses task pada status `pending`, `plan_ready`, atau `approved`, dan menyuntikkan spesifikasi Opsi (`A`/`B`/`C`) yang disetujui dari `StandardPlan`.
 - `POST /api/v1/tasks/{id}/decide` mendukung `auto_generate_patch=true` agar persetujuan rencana langsung memicu sintesis patch terverifikasi (`patch_ready`).
 - `plan_ready` wajib tercapai sebelum eksekusi patch/PR pada alur Plan-First.
+- **Early Policy Routing (`evaluate_plan_risk` + `AutonomousDecisionService`):** saat task mencapai `plan_ready`, jika `AUTONOMOUS_MODE=true`, seluruh guardrail (`evaluate_plan_safety`) lolos, dan `evaluate_plan_risk(plan)` berstatus `auto_approve` (`<= 3` file non-sensitif, tanpa `questions_for_owner`, effort non-high), sistem otomatis memilih opsi rekomendasi (`plan.selected_option`), mengubah status ke `approved`, dan memicu `PatchGeneratorUseCase` tanpa menunggu `/decide`.
 
 ## 2. Standard Plan Output (Plan-First)
 Setiap rencana solusi yang dihasilkan `plan_generator.py` wajib memuat:
@@ -27,18 +28,36 @@ Setiap rencana solusi yang dihasilkan `plan_generator.py` wajib memuat:
   - `POST /api/v1/tasks/{id}/meeting` (deliberasi multi-role, maks 3 putaran)
 - **Digest:** `GET /api/v1/digest/morning`, `POST /api/v1/digest/morning/dispatch`, `GET /api/v1/digest/morning/cron`
 - **KPI & Episodic Memory:**
-  - `GET /api/v1/kpi/summary` (Acceptance Rate, Turnaround Time, Token Cost, CI Self-Heal count, Episodic Memories)
-  - `POST /api/v1/kpi/memories`, `DELETE /api/v1/kpi/memories/{memory_id}`
+  - `GET /api/v1/kpi/summary` (Acceptance Rate, Turnaround Time, Token Cost, CI Self-Heal count, `auto_merged_count`, `healed_verified_count`, `auto_rolled_back_count`, `autonomous_success_rate_pct`, Episodic Memories)
+  - `POST /api/v1/kpi/memories`, `DELETE /api/v1/kpi/memories/{memory_id}` (sumber otomatis: `owner_revision`, `pr_review`, `ci_failure`, `auto_rollback`, `prod_verified`, `manual`)
 - **Webhooks:**
-  - `POST /api/v1/webhooks/sentry` (verifikasi HMAC + deduplikasi task aktif)
-  - `POST /api/v1/webhooks/github` (trigger dari GitHub `issues:opened`, `check_run:completed` gagal, dan `pull_request_review:changes_requested`)
+  - `POST /api/v1/webhooks/sentry` (verifikasi HMAC + cek `PostDeployWatchdog` untuk task `merged_deploying` dalam jendela `AUTONOMOUS_WATCHDOG_WINDOW_MINUTES` -> *auto-revert* ke `auto_rolled_back` & alert Owner jika cocok, atau deduplikasi & enqueue task baru)
+  - `POST /api/v1/webhooks/github` (trigger dari GitHub `issues:opened`, `check_run:completed` gagal -> self-healing, `check_run:completed` sukses -> auto-merge ke `merged_deploying` jika `autonomous_mode` + `autonomous_auto_merge` + `ai-auto/*` + `auto_approve` + safety guard lolos, dan `pull_request_review:changes_requested`)
+- **Post-Deploy Watchdog (`post_deploy_watchdog.py`):** sweep background tiap 60 detik mempromosikan task `merged_deploying` yang lolos jendela pemantauan tanpa regresi Sentry ke `healed_verified`.
 
 ## 4. Patch Contract
 - Patch menggunakan search/replace block yang diverifikasi lokal + validasi sintaks/AST (`ast_verifier.py`) sebelum disimpan.
 - Jika `search_block` tidak cocok persis atau menghasilkan error sintaks/AST, engine menjalankan self-repair (maks `max_repairs=2`).
+- Jika `sandbox_workspace_dir` atau `sandbox_runner` aktif, `sandbox_runner.py` mengeksekusi unit test di direktori temp terisolasi dan memicu loop self-repair (maks `max_sandbox_repairs=2`) sebelum QA Reviewer Gatekeeper; kegagalan setelah batas repair menurunkan `confidence_score` (<= 35.0).
+- **Risk Policy Gate (`policy_gate.py`, `risk-policy/v1`):** dijalankan setelah QA Gatekeeper; hasil disimpan di `verification_breakdown.policy_decision` = `{decision, risk_level, auto_approve_eligible, reasons, rules_triggered, metrics, policy_version}`.
+  - `blocked` (critical): QA `security_passed=false` atau patch gagal di-apply di sandbox.
+  - `human_review` (high): menyentuh path sensitif (auth/rbac, `.env`/secrets, `config|settings.*`, migrations/supabase/`.sql`, manifest dependency, `.github/`/Docker/`vercel.json`, payment), test sandbox gagal, atau QA `changes_requested`.
+  - `human_review` (medium): tanpa bukti sandbox/QA, > 3 file, > 80 baris berubah, atau `confidence_score < 85`.
+  - `auto_approve` (low): hanya jika semua gate di atas lolos **dengan bukti**.
+- **Autonomous Safety Guard & Kill Switch (`safety_guard.py`, `/api/v1/safety`):** dijalankan setelah Risk Policy Gate (`verification_breakdown.safety_verdict` & log `autonomous_safety_gate`) serta sebelum webhook CI self-healing (`webhooks/github.py`).
+  - **Kill Switch:** `AUTONOMOUS_KILL_SWITCH=true` (env) atau toggle runtime `POST /api/v1/safety/kill-switch` langsung menghentikan pembuatan PR otonom & retry CI self-healing (`halted_by="kill_switch"`).
+  - **Circuit Breaker Biaya & Token:** menolak otonomi jika biaya harian UTC >= `AUTONOMOUS_DAILY_BUDGET_USD` (default `$1.00`) atau token per task >= `AUTONOMOUS_TASK_MAX_TOKENS` (default `120000`).
+  - **Loop Detector:** menolak otonomi jika `patch_fingerprint` identik sudah pernah dicoba atau siklus self-healing >= `AUTONOMOUS_MAX_LOOP_CYCLES` (default `3`).
+  - **Eksekusi Draft PR Otonom:** jika `AUTONOMOUS_MODE=true`, `policy_decision="auto_approve"`, dan seluruh safety guard lolos (`allowed=true`), `PatchGeneratorUseCase` otomatis membuat branch `ai-auto/<task_id[:8]>`, membuka **Draft PR**, memperbarui status ke `pr_created`, dan mencatat `autonomous_pr_created`.
 - Skor keyakinan deterministik (`confidence_score` & `verification_breakdown`) disimpan ke `TaskRecord` dan ditampilkan dinamis di `RCAPanel`.
 - Sebelum transisi ke `patch_ready`, `qa_reviewer.py` menjalankan QA Reviewer Gatekeeper (kesesuaian cakupan `StandardPlan`, pemindaian secret/keamanan, kebersihan diff, dan ko-generasi saran unit test) lalu menyertakan `qa_review` ke `verification_breakdown` serta audit log `qa_reviewer_gatekeeper`.
 
 ## 5. Auth Contract
-- Header: `X-API-Key` atau `Authorization: Bearer <token>`.
+- Seluruh endpoint `/api/v1/tasks`, `/api/v1/projects`, `/api/v1/kpi`, `/api/v1/safety`, dan `/api/v1/digest/morning` diproteksi `verify_api_key` (sedangkan `/api/v1/digest/morning/cron` & `/dispatch` memakai `verify_cron_or_api_key`). Endpoint publik hanya `/health`, `/api/v1/health`, `/api/v1/auth/config`, serta webhook eksternal ber-HMAC (`/api/v1/webhooks/sentry`, `/api/v1/webhooks/github`).
+- Dua kredensial diterima:
+  1. **Machine API Key:** `X-API-Key: <API_AUTH_TOKEN>` atau `Authorization: Bearer <API_AUTH_TOKEN>`.
+  2. **Supabase Owner JWT:** `Authorization: Bearer <supabase_access_token>` (diverifikasi server-side ke `/auth/v1/user` dan wajib cocok dengan daftar `OWNER_EMAILS` — tidak memakai `user_metadata`). Khusus endpoint SSE `*/stream`, parameter `?access_token=<token>` diizinkan karena `EventSource` browser tidak bisa mengirim header.
+- Introspection: `GET /api/v1/auth/config` -> `{login_required, supabase_login_enabled, api_key_enabled}`; `GET /api/v1/auth/me` -> `{kind, subject, user_id}`.
+- Fail-closed di produksi: jika berjalan di environment `VERCEL` / `VERCEL_ENV` tanpa `API_AUTH_TOKEN` maupun `OWNER_EMAILS`, request ditolak `HTTP 503`.
+- Jejak audit manusia: keputusan `/decide` dan `/approve` mencatat aktor (`principal.subject` & `principal.kind`) pada `TaskLogEntry` (`owner_audit` / `owner_feedback`) serta body Draft PR.
 - CORS dikonfigurasi ketat di `backend/app/main.py` melalui `backend/app/config.py`.

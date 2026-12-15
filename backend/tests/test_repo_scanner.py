@@ -4,6 +4,7 @@ import os
 import tempfile
 import unittest
 from fastapi.testclient import TestClient
+from tests._auth_helper import auth_headers
 
 os.environ.setdefault("GOOGLE_GENERATIVE_AI_API_KEY", "test-key")
 os.environ.setdefault("GITHUB_PERSONAL_ACCESS_TOKEN", "test-gh-token")
@@ -62,7 +63,7 @@ class TestRepoScanner(unittest.IsolatedAsyncioTestCase):
         SupabaseClient._offline_mode = True
         self.settings = get_settings()
         self.uc = RepoScannerUseCase()
-        self.client = TestClient(app)
+        self.client = TestClient(app, headers=auth_headers())
 
     def tearDown(self) -> None:
         SupabaseClient._mem_projects.clear()

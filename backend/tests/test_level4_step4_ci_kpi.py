@@ -3,6 +3,7 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
+from tests._auth_helper import auth_headers
 
 from app.domain.episodic_memory import EpisodicMemoryCreate
 from app.domain.plan import ImpactAssessment, PlanOption, StandardPlan
@@ -24,7 +25,7 @@ class TestLevel4Step4CIAndKPI(unittest.TestCase):
         SupabaseClient._offline_mode = True
         SupabaseClient._initialized = True
         self.db = SupabaseClient(url="http://localhost", key="dummy")
-        self.client = TestClient(app)
+        self.client = TestClient(app, headers=auth_headers())
 
     def _seed_plan(self, task_id: str) -> None:
         plan = StandardPlan(

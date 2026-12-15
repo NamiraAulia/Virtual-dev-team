@@ -28,14 +28,41 @@ from app.infrastructure.ai.roles import TeamRole
 from app.infrastructure.database.supabase_client import SupabaseClient
 from app.infrastructure.events.event_bus import task_event_bus
 from app.infrastructure.github.adapter import GitHubAdapter
-from app.infrastructure.security.auth import verify_api_key
+from app.infrastructure.security.auth import Principal, verify_api_key
 from app.infrastructure.security.sanitizer import DataSanitizer
+from app.use_cases.autonomous_decision import autonomous_decision_service
 from app.use_cases.deliberation import deliberation_engine, MeetingSummary, RoleChatMessage
 from app.use_cases.plan_generator import plan_generator_use_case
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/v1/tasks", tags=["tasks"])
+router = APIRouter(prefix="/api/v1/tasks", tags=["tasks"], dependencies=[Depends(verify_api_key)])
+
+
+def _record_owner_audit(
+    db: SupabaseClient,
+    task_id: str,
+    action: str,
+    principal: Principal,
+    detail: Optional[str] = None,
+) -> None:
+    """Persist WHO performed a human-in-the-loop decision (audit trail for Level 5 autonomy)."""
+    from datetime import datetime, timezone
+
+    try:
+        db.append_log(
+            TaskLogEntry(
+                task_id=task_id,
+                step_number=200,
+                tool_name="owner_audit",
+                tool_input={"action": action, "actor": principal.subject, "actor_kind": principal.kind},
+                tool_output=f"{action} by {principal.subject} ({principal.kind})" + (f" | {detail}" if detail else ""),
+                created_at=datetime.now(timezone.utc),
+            )
+        )
+    except Exception as err:  # audit must never break the main flow
+        logger.warning("Failed to append owner_audit log: %s", err)
+
 
 def get_db(settings: Settings = Depends(get_settings)) -> SupabaseClient:
     """Provide a SupabaseClient instance."""
@@ -122,7 +149,7 @@ async def decide_task_plan(
     body: DecideRequest,
     db: SupabaseClient = Depends(get_db),
     settings: Settings = Depends(get_settings),
-    _authorized: bool = Depends(verify_api_key),
+    principal: Principal = Depends(verify_api_key),
 ) -> TaskRecord:
     """
     Owner decision endpoint:
@@ -138,6 +165,8 @@ async def decide_task_plan(
         raise HTTPException(status_code=404, detail=f"Task '{task_id}' not found")
 
     decision = body.decision.lower().strip()
+    if decision in ("approve", "reject"):
+        _record_owner_audit(db, task_id, f"decide:{decision}", principal, body.selected_option)
     if decision == "approve":
         if not body.selected_option or body.selected_option.upper() not in ["A", "B", "C"]:
             raise HTTPException(
@@ -151,7 +180,7 @@ async def decide_task_plan(
             db.save_plan(plan)
 
         updated_task = db.update_task_status(task_id, TaskStatus.APPROVED)
-        logger.info("API: Task id=%s APPROVED with Option %s by Owner.", task_id, body.selected_option.upper())
+        logger.info("API: Task id=%s APPROVED with Option %s by %s.", task_id, body.selected_option.upper(), principal.subject)
 
         if body.auto_generate_patch:
             logger.info(
@@ -175,7 +204,7 @@ async def decide_task_plan(
             task_id=task_id,
             step_number=100,
             tool_name="owner_feedback",
-            tool_input={"decision": "revise", "notes": body.notes},
+            tool_input={"decision": "revise", "notes": body.notes, "actor": principal.subject},
             tool_output=f"Owner requested revisions: {body.notes or 'No specific notes'}",
             created_at=datetime.now(timezone.utc),
         )
@@ -501,8 +530,16 @@ async def run_task(
             raise TaskNotFoundError(f"Task '{task_id}' not found")
 
         if task.status == TaskStatus.PENDING:
-            updated_task, _ = await plan_generator_use_case.execute(
+            updated_task, plan = await plan_generator_use_case.execute(
                 task_id=task_id,
+                db=db,
+                settings=settings,
+                language=language,
+                model_name=model,
+            )
+            updated_task, _ = await autonomous_decision_service.maybe_auto_decide(
+                task=updated_task,
+                plan=plan,
                 db=db,
                 settings=settings,
                 language=language,
@@ -604,7 +641,7 @@ async def approve_task(
     language: str = "en",
     db: SupabaseClient = Depends(get_db),
     settings: Settings = Depends(get_settings),
-    _authorized: bool = Depends(verify_api_key),
+    principal: Principal = Depends(verify_api_key),
 ) -> ApproveResponse:
     """Create an 'ai-fix/*' branch, commit synthesized patches, and open a Draft PR."""
     if settings.read_only_mode:
@@ -665,7 +702,8 @@ async def approve_task(
     pr_body = (
         f"## Virtual Dev Team — Draft PR\n\n"
         f"**Task ID:** `{task.id}`\n"
-        f"**Summary:** {task.summary or task.description[:300]}\n\n"
+        f"**Summary:** {task.summary or task.description[:300]}\n"
+        f"**Approved by:** {principal.subject} ({principal.kind})\n\n"
         f"---\n*Generated as a Draft PR for human review before merge.*"
     )
     pr_url = gh.create_pull_request(
@@ -691,6 +729,7 @@ async def approve_task(
     if not updated:
         raise HTTPException(status_code=500, detail="Failed to update task status after PR creation")
 
+    _record_owner_audit(db, task_id, "approve_pr", principal, pr_url)
     return ApproveResponse(task=updated, pr_url=pr_url)
 
 

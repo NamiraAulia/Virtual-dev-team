@@ -1,5 +1,6 @@
 import unittest
 from fastapi.testclient import TestClient
+from tests._auth_helper import auth_headers
 
 from app.domain.plan import ImpactAssessment, PlanOption, StandardPlan
 from app.domain.task import TaskCreate
@@ -20,7 +21,7 @@ class TestRoleSkillsAndBrainstorm(unittest.TestCase):
         SupabaseClient._offline_mode = True
         SupabaseClient._initialized = True
         self.db = SupabaseClient(url="http://localhost", key="dummy")
-        self.client = TestClient(app)
+        self.client = TestClient(app, headers=auth_headers())
 
     def test_each_role_has_distinct_skills_and_instructions(self) -> None:
         for role in (TeamRole.PM, TeamRole.DEVELOPER, TeamRole.QA):
