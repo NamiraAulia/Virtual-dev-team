@@ -47,9 +47,27 @@ def _make_low_risk_patch(task_id: str = "task-auto-1", replace_text: str = "cons
     )
 
 
+# Environment variables yang dikelola oleh helper isolasi settings per-test.
+_ISOLATED_ENV_KEYS = (
+    "API_AUTH_TOKEN",
+    "AUTONOMOUS_MODE",
+    "AUTONOMOUS_AUTO_MERGE",
+    "AUTONOMOUS_KILL_SWITCH",
+    "READ_ONLY_MODE",
+)
+
+
+def _clear_settings_cache() -> None:
+    """Bersihkan cache settings bila `get_settings` memakai `lru_cache`."""
+    cache_clear = getattr(get_settings, "cache_clear", None)
+    if callable(cache_clear):
+        cache_clear()
+
+
 def _settings(**overrides):
     defaults = dict(
         autonomous_mode=True,
+        autonomous_auto_merge=False,
         autonomous_kill_switch=False,
         read_only_mode=False,
         autonomous_daily_budget_usd=1.00,
@@ -58,6 +76,45 @@ def _settings(**overrides):
     )
     defaults.update(overrides)
     return SimpleNamespace(**defaults)
+
+
+def _override_settings(**overrides):
+    """Bangun settings deterministik dan isolasi dari berkas `.env` lokal.
+
+    Nilai ditulis ke environment variable (prioritas lebih tinggi daripada `.env`
+    pada pydantic-settings) dan didaftarkan pada `app.dependency_overrides` agar
+    endpoint yang memakai `Depends(get_settings)` juga memakai nilai test.
+    """
+    settings = _settings(
+        api_auth_token="test-token",
+        **overrides,
+    )
+
+    env_map = {
+        "api_auth_token": "API_AUTH_TOKEN",
+        "autonomous_mode": "AUTONOMOUS_MODE",
+        "autonomous_auto_merge": "AUTONOMOUS_AUTO_MERGE",
+        "autonomous_kill_switch": "AUTONOMOUS_KILL_SWITCH",
+        "read_only_mode": "READ_ONLY_MODE",
+    }
+    for attr, env_name in env_map.items():
+        value = getattr(settings, attr, None)
+        if isinstance(value, bool):
+            os.environ[env_name] = "true" if value else "false"
+        elif value is not None:
+            os.environ[env_name] = str(value)
+
+    app.dependency_overrides[get_settings] = lambda: settings
+    _clear_settings_cache()
+    return settings
+
+
+def _reset_settings_isolation() -> None:
+    """Bersihkan override dependency, cache settings, dan env variable test."""
+    app.dependency_overrides.clear()
+    _clear_settings_cache()
+    for env_name in _ISOLATED_ENV_KEYS:
+        os.environ.pop(env_name, None)
 
 
 class TestSafetyGuardAndKillSwitch(unittest.IsolatedAsyncioTestCase):
