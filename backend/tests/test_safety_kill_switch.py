@@ -120,6 +120,7 @@ def _reset_settings_isolation() -> None:
 class TestSafetyGuardAndKillSwitch(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         reset_runtime_kill_switch()
+        _reset_settings_isolation()
         SupabaseClient._offline_mode = True
         SupabaseClient._initialized = True
         SupabaseClient._mem_tasks.clear()
