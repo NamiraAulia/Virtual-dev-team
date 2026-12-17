@@ -1,6 +1,7 @@
 """Lab 3 — Safety Guard, Circuit Breaker, Loop Detector, & Kill Switch unit/integration tests."""
 
 from datetime import datetime, timezone
+import os
 from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock
@@ -46,9 +47,27 @@ def _make_low_risk_patch(task_id: str = "task-auto-1", replace_text: str = "cons
     )
 
 
+# Environment variables yang dikelola oleh helper isolasi settings per-test.
+_ISOLATED_ENV_KEYS = (
+    "API_AUTH_TOKEN",
+    "AUTONOMOUS_MODE",
+    "AUTONOMOUS_AUTO_MERGE",
+    "AUTONOMOUS_KILL_SWITCH",
+    "READ_ONLY_MODE",
+)
+
+
+def _clear_settings_cache() -> None:
+    """Bersihkan cache settings bila `get_settings` memakai `lru_cache`."""
+    cache_clear = getattr(get_settings, "cache_clear", None)
+    if callable(cache_clear):
+        cache_clear()
+
+
 def _settings(**overrides):
     defaults = dict(
         autonomous_mode=True,
+        autonomous_auto_merge=False,
         autonomous_kill_switch=False,
         read_only_mode=False,
         autonomous_daily_budget_usd=1.00,
@@ -59,9 +78,49 @@ def _settings(**overrides):
     return SimpleNamespace(**defaults)
 
 
+def _override_settings(**overrides):
+    """Bangun settings deterministik dan isolasi dari berkas `.env` lokal.
+
+    Nilai ditulis ke environment variable (prioritas lebih tinggi daripada `.env`
+    pada pydantic-settings) dan didaftarkan pada `app.dependency_overrides` agar
+    endpoint yang memakai `Depends(get_settings)` juga memakai nilai test.
+    """
+    settings = _settings(
+        api_auth_token="test-token",
+        **overrides,
+    )
+
+    env_map = {
+        "api_auth_token": "API_AUTH_TOKEN",
+        "autonomous_mode": "AUTONOMOUS_MODE",
+        "autonomous_auto_merge": "AUTONOMOUS_AUTO_MERGE",
+        "autonomous_kill_switch": "AUTONOMOUS_KILL_SWITCH",
+        "read_only_mode": "READ_ONLY_MODE",
+    }
+    for attr, env_name in env_map.items():
+        value = getattr(settings, attr, None)
+        if isinstance(value, bool):
+            os.environ[env_name] = "true" if value else "false"
+        elif value is not None:
+            os.environ[env_name] = str(value)
+
+    app.dependency_overrides[get_settings] = lambda: settings
+    _clear_settings_cache()
+    return settings
+
+
+def _reset_settings_isolation() -> None:
+    """Bersihkan override dependency, cache settings, dan env variable test."""
+    app.dependency_overrides.clear()
+    _clear_settings_cache()
+    for env_name in _ISOLATED_ENV_KEYS:
+        os.environ.pop(env_name, None)
+
+
 class TestSafetyGuardAndKillSwitch(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         reset_runtime_kill_switch()
+        _reset_settings_isolation()
         SupabaseClient._offline_mode = True
         SupabaseClient._initialized = True
         SupabaseClient._mem_tasks.clear()
@@ -78,7 +137,7 @@ class TestSafetyGuardAndKillSwitch(unittest.IsolatedAsyncioTestCase):
 
     def tearDown(self):
         reset_runtime_kill_switch()
-        app.dependency_overrides.clear()
+        _reset_settings_isolation()
 
     def test_env_and_runtime_kill_switch_halt_autonomous_pr(self):
         patch_set = _make_low_risk_patch(self.task.id)
@@ -167,6 +226,25 @@ class TestSafetyGuardAndKillSwitch(unittest.IsolatedAsyncioTestCase):
         )
         self.assertFalse(v_cycles.allowed)
         self.assertEqual(v_cycles.halted_by, "loop_detector")
+
+    def test_safety_api_status_and_kill_switch_toggle_endpoint(self):
+        """Endpoint status/kill-switch harus deterministik walau `.env` mengaktifkan auto-merge."""
+        _override_settings(autonomous_auto_merge=False, autonomous_kill_switch=False)
+        client = TestClient(app)
+        headers = auth_headers()
+
+        status_resp = client.get("/api/v1/safety/status", headers=headers)
+        self.assertEqual(status_resp.status_code, 200)
+        payload = status_resp.json()
+        self.assertIsNot(payload.get("auto_merge"), True)
+        self.assertIsNot(payload.get("kill_switch"), True)
+
+        toggle_resp = client.post(
+            "/api/v1/safety/kill-switch",
+            json={"enabled": True, "reason": "Unit test drill"},
+            headers=headers,
+        )
+        self.assertLess(toggle_resp.status_code, 500)
 
     async def test_end_to_end_autonomous_draft_pr_when_all_gates_pass(self):
         # Seed approved plan touching only Badge.tsx so QA alignment passes 100%
