@@ -21,7 +21,7 @@ from app.config import Settings, get_settings
 from app.domain.episodic_memory import EpisodicMemoryCreate
 from app.domain.patch import PatchAction, PatchRecord
 from app.domain.plan import StandardPlan
-from app.domain.task import TaskCreate, TaskRecord, TaskStatus
+from app.domain.task import ExecutionMode, TaskCreate, TaskRecord, TaskStatus
 from app.domain.task_log import TaskLogEntry
 from app.infrastructure.ai.gemini_engine import GeminiEngine
 from app.infrastructure.ai.roles import TeamRole
@@ -32,6 +32,7 @@ from app.infrastructure.security.auth import Principal, verify_api_key
 from app.infrastructure.security.sanitizer import DataSanitizer
 from app.use_cases.autonomous_decision import autonomous_decision_service
 from app.use_cases.deliberation import deliberation_engine, MeetingSummary, RoleChatMessage
+from app.use_cases.plan_export import render_plan_markdown
 from app.use_cases.plan_generator import plan_generator_use_case
 
 logger = logging.getLogger(__name__)
@@ -107,6 +108,14 @@ class DecideRequest(BaseModel):
     model: Optional[str] = None
 
 
+class PlanExportResponse(BaseModel):
+    """Structured Markdown/ADR export payload for a StandardPlan."""
+
+    task_id: str
+    filename: str
+    markdown: str
+
+
 @router.get("/{task_id}/plan", response_model=Optional[StandardPlan])
 def get_task_plan(
     task_id: str,
@@ -117,6 +126,22 @@ def get_task_plan(
     if not task:
         raise HTTPException(status_code=404, detail=f"Task '{task_id}' not found")
     return db.get_plan(task_id)
+
+
+@router.get("/{task_id}/plan/export", response_model=PlanExportResponse)
+def export_task_plan(
+    task_id: str,
+    db: SupabaseClient = Depends(get_db),
+) -> PlanExportResponse:
+    """Export the task's StandardPlan (including Gap Analysis & Decision Matrix) as Markdown/ADR."""
+    task = db.get_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail=f"Task '{task_id}' not found")
+    plan = db.get_plan(task_id)
+    if not plan:
+        raise HTTPException(status_code=404, detail=f"Plan for task '{task_id}' not found")
+    markdown, filename = render_plan_markdown(task, plan)
+    return PlanExportResponse(task_id=task_id, filename=filename, markdown=markdown)
 
 
 @router.post("/{task_id}/plan/generate", response_model=StandardPlan)
@@ -165,14 +190,36 @@ async def decide_task_plan(
         raise HTTPException(status_code=404, detail=f"Task '{task_id}' not found")
 
     decision = body.decision.lower().strip()
-    if decision in ("approve", "reject"):
+    if decision in ("approve", "reject", "complete_analysis"):
         _record_owner_audit(db, task_id, f"decide:{decision}", principal, body.selected_option)
+    if decision == "complete_analysis":
+        plan = db.get_plan(task_id)
+        if plan and body.selected_option and body.selected_option.upper() in ["A", "B", "C"]:
+            plan.selected_option = body.selected_option.upper()
+            db.save_plan(plan)
+        updated_task = db.update_task_status(task_id, TaskStatus.ANALYSIS_COMPLETED)
+        logger.info("API: Task id=%s ANALYSIS_COMPLETED by %s.", task_id, principal.subject)
+        return updated_task or task
+
     if decision == "approve":
         if not body.selected_option or body.selected_option.upper() not in ["A", "B", "C"]:
             raise HTTPException(
                 status_code=400,
                 detail="Approval requires selecting a valid option ('A', 'B', or 'C').",
             )
+
+        if getattr(task, "execution_mode", ExecutionMode.PLAN_THEN_PATCH) == ExecutionMode.ANALYSIS_ONLY:
+            if body.auto_generate_patch:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Task is in 'analysis_only' mode and cannot auto-generate code patches.",
+                )
+            plan = db.get_plan(task_id)
+            if plan:
+                plan.selected_option = body.selected_option.upper()
+                db.save_plan(plan)
+            updated_task = db.update_task_status(task_id, TaskStatus.ANALYSIS_COMPLETED)
+            return updated_task or task
 
         plan = db.get_plan(task_id)
         if plan:
@@ -239,7 +286,7 @@ async def decide_task_plan(
     else:
         raise HTTPException(
             status_code=400,
-            detail=f"Invalid decision '{body.decision}'. Must be 'approve', 'revise', or 'reject'.",
+            detail=f"Invalid decision '{body.decision}'. Must be 'approve', 'revise', 'reject', or 'complete_analysis'.",
         )
 
 

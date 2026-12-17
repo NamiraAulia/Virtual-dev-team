@@ -49,6 +49,12 @@ const statusConfig: Record<
     border: 'border-blue-200',
     icon: <FileText className="w-3 h-3 text-blue-600" />,
   },
+  analysis_completed: {
+    bg: 'bg-teal-50',
+    text: 'text-teal-700',
+    border: 'border-teal-200',
+    icon: <CheckCircle2 className="w-3 h-3 text-teal-600" />,
+  },
   patch_ready: {
     bg: 'bg-emerald-50',
     text: 'text-emerald-700',

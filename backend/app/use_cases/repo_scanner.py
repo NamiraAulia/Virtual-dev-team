@@ -11,6 +11,7 @@ Implements the token-efficient autonomous loop:
   5. Fingerprint deduplication -> creates Task(status='proposed') for human approval
 """
 
+import asyncio
 import logging
 from typing import Optional
 
@@ -23,6 +24,7 @@ from pydantic import BaseModel, Field
 from app.config import Settings
 from app.domain.project import ProjectUpdate
 from app.domain.task import TaskCreate, TaskStatus
+from app.infrastructure.ai.gemini_engine import GeminiEngine
 from app.infrastructure.ai.repo_scanner import (
     ScanFinding,
     SinglePassTriageResult,
@@ -62,8 +64,9 @@ class RepoScannerUseCase:
         db: SupabaseClient,
         settings: Settings,
         gh: Optional[GitHubAdapter] = None,
-        max_files: int = 10,
+        max_files: int = 20,
         language: str = "id",
+        force: bool = False,
     ) -> ScanResult:
         project = db.get_project(project_id)
         if not project:
@@ -102,9 +105,9 @@ class RepoScannerUseCase:
             repo_full_name=project.repo_full_name,
         )
 
-        # 3. Incremental diff check
+        # 3. Incremental diff check (bypassed when force=True for manual full rescan)
         head_sha = gh_adapter.get_head_commit_sha(project.default_branch)
-        if project.last_scanned_commit_sha and project.last_scanned_commit_sha == head_sha:
+        if not force and project.last_scanned_commit_sha and project.last_scanned_commit_sha == head_sha:
             return ScanResult(
                 project_id=project_id,
                 status="no_new_commits",
@@ -116,12 +119,13 @@ class RepoScannerUseCase:
             project_id=project_id,
             role="Developer",
             status="scanning",
-            message=f"Scanning changed files up to {head_sha[:8]}",
+            message=f"Scanning {'full repo' if force else 'changed files'} up to {head_sha[:8]}",
         )
 
         changed_paths = gh_adapter.get_changed_files_since(
-            base_sha=project.last_scanned_commit_sha,
+            base_sha=None if force else project.last_scanned_commit_sha,
             head_sha=head_sha,
+            max_cold_start_files=max_files,
         )
         scannable_paths = [
             p for p in changed_paths if StaticPreFilter.is_scannable_path(p)
@@ -138,7 +142,7 @@ class RepoScannerUseCase:
 
         # 4. Zero-token StaticPreFilter
         signals = StaticPreFilter.scan_files(file_contents)
-        if not signals:
+        if not signals and not (force and file_contents):
             db.update_project(
                 project_id,
                 ProjectUpdate(last_scanned_commit_sha=head_sha),
@@ -150,7 +154,9 @@ class RepoScannerUseCase:
                 head_commit_sha=head_sha,
                 files_scanned=len(file_contents),
                 static_signals_found=0,
-                message="Static pre-filter found no suspicious signals ($0 token cost).",
+                message=(
+                    f"Static pre-filter scanned {len(file_contents)} file(s) and found no suspicious signals ($0 token cost)."
+                ),
             )
 
         # 5. Single-Pass Triage (1 cheap LLM call or deterministic fallback)
@@ -158,7 +164,11 @@ class RepoScannerUseCase:
             project_id=project_id,
             role="QA",
             status="discussing",
-            message=f"Triaging {len(signals)} static signals",
+            message=(
+                f"Triaging {len(signals)} static signals"
+                if signals
+                else f"Running AI Deep Audit across {len(file_contents)} core files"
+            ),
         )
         repo_map = StaticPreFilter.build_repo_map(file_contents)
         memories = db.list_episodic_memories(project_id=project_id, limit=8)
@@ -169,6 +179,7 @@ class RepoScannerUseCase:
             memories=[m.lesson for m in memories],
             settings=settings,
             language=language,
+            file_contents=file_contents if not signals else None,
         )
 
         # 6. Deduplicate & create 'proposed' tasks within remaining_slots
@@ -233,51 +244,95 @@ class RepoScannerUseCase:
         memories: list[str],
         settings: Settings,
         language: str,
+        file_contents: Optional[dict[str, str]] = None,
     ) -> tuple[SinglePassTriageResult, int]:
-        """Run a single compact LLM triage call, falling back deterministically offline."""
+        """Run a single compact LLM triage/audit call, falling back deterministically offline."""
         api_key = settings.google_generative_ai_api_key
         if not api_key or api_key.startswith(("test-", "mock-")):
             return self._fallback_triage(signals, language), 0
 
-        signals_text = "\n".join(
-            f"- [{s.severity}] {s.file_path}:{s.line_number} ({s.category}): {s.message}\n{s.snippet}"
-            for s in signals[:8]
-        )
         memory_text = "\n".join(f"- {m}" for m in memories) if memories else "None"
-        prompt = (
-            f"Repository: {repo_full_name}\n"
-            f"Language: {language}\n"
-            f"Repo Map:\n{repo_map}\n\n"
-            f"Episodic Memory (avoid rejected patterns):\n{memory_text}\n\n"
-            f"Static Pre-Filter Signals:\n{DataSanitizer.sanitize_text(signals_text)}\n\n"
-            "Act as Dev + QA + PM in a single pass. Filter false positives, keep only real "
-            "medium/high/critical bugs or security risks, and provide concise dev_note & qa_note."
-        )
-
-        try:
-            client = genai.Client(api_key=api_key)
-            resp = await client.aio.models.generate_content(
-                model=self.model_name,
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    temperature=0.0,
-                    max_output_tokens=1024,
-                    response_mime_type="application/json",
-                    response_schema=SinglePassTriageResult,
-                ),
+        if signals:
+            signals_text = "\n".join(
+                f"- [{s.severity}] {s.file_path}:{s.line_number} ({s.category}): {s.message}\n{s.snippet}"
+                for s in signals[:8]
             )
-            tokens = 0
-            if getattr(resp, "usage_metadata", None):
-                tokens = int(getattr(resp.usage_metadata, "total_token_count", 0) or 0)
-            if resp.text:
-                return SinglePassTriageResult.model_validate_json(resp.text), tokens
-        except Exception as e:
-            logger.warning("RepoScannerUseCase: LLM triage failed, using deterministic fallback: %s", e)
+            prompt = (
+                f"Repository: {repo_full_name}\n"
+                f"Language: {language}\n"
+                f"Repo Map:\n{repo_map}\n\n"
+                f"Episodic Memory (avoid rejected patterns):\n{memory_text}\n\n"
+                f"Static Pre-Filter Signals:\n{DataSanitizer.sanitize_text(signals_text)}\n\n"
+                "Act as Dev + QA + PM in a single pass. Filter false positives, keep only real "
+                "medium/high/critical bugs or security risks, and provide concise dev_note & qa_note."
+            )
+        else:
+            # Compact AI Deep Audit mode: send Repo Map + capped excerpts of top 5 core files (~8KB max)
+            excerpts: list[str] = []
+            for path, content in list((file_contents or {}).items())[:5]:
+                excerpts.append(f"=== FILE: {path} ===\n{content[:1600]}")
+            code_block = DataSanitizer.sanitize_text("\n\n".join(excerpts))
+            prompt = (
+                f"Repository: {repo_full_name}\n"
+                f"Language: {language}\n"
+                f"Repo Map:\n{repo_map}\n\n"
+                f"Episodic Memory (avoid rejected patterns):\n{memory_text}\n\n"
+                f"Core Source Excerpts (Deep Audit):\n{code_block}\n\n"
+                "Act as Senior Dev + QA + PM in a single pass. Inspect the Go/Next.js/Python/TS code above "
+                "for concrete bugs, missing input validation, error-handling flaws, race conditions, or security risks. "
+                "Return up to 3 high-signal medium/high/critical findings with exact file_path, line_number, "
+                "concise dev_note & qa_note, and pm_decision='accept'. Do NOT invent issues if the code is solid."
+            )
 
-        return self._fallback_triage(signals, language), 0
+        last_err: Exception | None = None
+        client = genai.Client(api_key=api_key)
+        models_to_try = [self.model_name] + [
+            m for m in GeminiEngine.FALLBACK_MODELS if m != self.model_name
+        ]
+        for candidate_model in models_to_try:
+            try:
+                resp = await asyncio.to_thread(
+                    client.models.generate_content,
+                    model=candidate_model,
+                    contents=prompt,
+                    config=types.GenerateContentConfig(
+                        temperature=0.0,
+                        max_output_tokens=4096,
+                        response_mime_type="application/json",
+                        response_schema=SinglePassTriageResult,
+                    ),
+                )
+                tokens = 0
+                if getattr(resp, "usage_metadata", None):
+                    tokens = int(getattr(resp.usage_metadata, "total_token_count", 0) or 0)
+                raw_text = (resp.text or "").strip()
+                if raw_text:
+                    if raw_text.startswith("```"):
+                        raw_text = raw_text.strip("`").lstrip("json").strip()
+                    return SinglePassTriageResult.model_validate_json(raw_text), tokens
+            except Exception as e:
+                last_err = e
+                logger.warning(
+                    "RepoScannerUseCase: LLM triage failed on model '%s': %s",
+                    candidate_model,
+                    e,
+                )
+                continue
+
+        return self._fallback_triage(
+            signals,
+            language,
+            files_scanned=len(file_contents or {}),
+            error_reason=str(last_err)[:180] if last_err else None,
+        ), 0
 
     @staticmethod
-    def _fallback_triage(signals: list[StaticSignal], language: str) -> SinglePassTriageResult:
+    def _fallback_triage(
+        signals: list[StaticSignal],
+        language: str,
+        files_scanned: int = 0,
+        error_reason: Optional[str] = None,
+    ) -> SinglePassTriageResult:
         findings: list[ScanFinding] = []
         for s in signals:
             if s.severity == "low":
@@ -296,10 +351,12 @@ class RepoScannerUseCase:
                 )
             )
         summary = (
-            f"Triaged {len(signals)} static signals -> {len(findings)} accepted."
+            f"Triaged {len(signals)} static signals ({files_scanned} files) -> {len(findings)} accepted."
             if language == "en"
-            else f"Triase {len(signals)} sinyal statis -> {len(findings)} temuan valid."
+            else f"Triase {len(signals)} sinyal statis ({files_scanned} file) -> {len(findings)} temuan valid."
         )
+        if error_reason:
+            summary += f" [AI fallback: {error_reason}]"
         return SinglePassTriageResult(findings=findings, summary=summary)
 
 

@@ -6,6 +6,7 @@ import {
   LogOut,
   OctagonAlert,
   ShieldCheck,
+  Menu,
 } from 'lucide-react';
 import { api, type SafetyStatusResponse } from '../api/client';
 import { useAuth } from '../context/AuthContext';
@@ -16,6 +17,7 @@ interface HeaderProps {
   onSentryClick?: () => void;
   onMorningDigestClick?: () => void;
   onKPIClick?: () => void;
+  onMenuClick?: () => void;
   isBackendConnected: boolean;
   activeRepo?: string;
 }
@@ -25,6 +27,7 @@ export const Header: React.FC<HeaderProps> = ({
   onSentryClick,
   onMorningDigestClick,
   onKPIClick,
+  onMenuClick,
   isBackendConnected,
   activeRepo = 'gopos-app',
 }) => {
@@ -51,11 +54,15 @@ export const Header: React.FC<HeaderProps> = ({
 
   const handleToggleKillSwitch = async () => {
     if (!safety || safety.env_kill_switch || togglingSafety) return;
+    const willEngage = !safety.runtime_kill_switch;
+    const confirmMsg = willEngage ? t.safety.confirmEngage : t.safety.confirmRelease;
+    if (!window.confirm(confirmMsg)) return;
+
     setTogglingSafety(true);
     try {
       const next = await api.toggleKillSwitch(
-        !safety.runtime_kill_switch,
-        !safety.runtime_kill_switch ? 'Manual emergency stop from Header UI' : undefined,
+        willEngage,
+        willEngage ? 'Manual emergency stop from Header UI' : undefined,
       );
       setSafety(next);
     } catch {
@@ -67,17 +74,33 @@ export const Header: React.FC<HeaderProps> = ({
 
   return (
     <header className="bg-white border-b border-slate-200 px-6 py-3 flex items-center justify-between sticky top-0 z-20 shadow-xs">
-      {/* Left: Active Repo & Backend Status */}
+      {/* Left: Mobile Menu Toggle, Active Repo & Backend Status */}
       <div className="flex items-center gap-3 flex-wrap">
+        {onMenuClick && (
+          <button
+            type="button"
+            onClick={onMenuClick}
+            className="lg:hidden p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-colors cursor-pointer"
+            title={t.sidebar.openMenuTooltip}
+            aria-label={t.sidebar.openMenuTooltip}
+          >
+            <Menu className="w-4 h-4" />
+          </button>
+        )}
         <div className="hidden sm:flex items-center gap-1.5 px-3 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs font-mono text-slate-700">
           <FolderGit2 className="w-3.5 h-3.5 text-slate-500" />
           <span className="font-semibold text-slate-900">{t.header.repoLabel}</span>
           <span>{activeRepo}</span>
-          <span className="text-slate-400 font-sans">(main)</span>
         </div>
 
         {/* Backend Online Status Pill */}
-        <div className="hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-mono">
+        <div
+          className={`hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-mono ${
+            isBackendConnected
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : 'bg-rose-50 border-rose-200 text-rose-800'
+          }`}
+        >
           <span
             className={`w-2 h-2 rounded-full ${
               isBackendConnected ? 'bg-emerald-500' : 'bg-rose-500'
@@ -86,7 +109,6 @@ export const Header: React.FC<HeaderProps> = ({
           <span className="font-semibold">
             {isBackendConnected ? t.common.fastApiOnline : t.common.fastApiOffline}
           </span>
-          <span className="text-emerald-600 text-[11px]">(24ms)</span>
         </div>
 
         {safety && (
@@ -141,17 +163,17 @@ export const Header: React.FC<HeaderProps> = ({
         {onMorningDigestClick && (
           <button
             onClick={onMorningDigestClick}
-            className="flex items-center gap-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 px-3 py-1.5 rounded-lg text-xs font-mono font-bold transition-all shadow-xs cursor-pointer"
-            title="Laporan Pagi Harian Virtual Dev Team"
+            className="flex items-center gap-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 px-3 py-1.5 rounded-lg text-xs font-medium transition-all shadow-xs cursor-pointer"
+            title={t.header.morningDigestTooltip}
           >
-            <span>🌅 Laporan Pagi</span>
+            <span>🌅 {t.header.morningDigestBtn}</span>
           </button>
         )}
 
         {onKPIClick && (
           <button
             onClick={onKPIClick}
-            className="flex items-center gap-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 px-3 py-1.5 rounded-lg text-xs font-mono font-bold transition-all shadow-xs cursor-pointer"
+            className="flex items-center gap-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 px-3 py-1.5 rounded-lg text-xs font-medium transition-all shadow-xs cursor-pointer"
             title={t.kpi.title}
           >
             <span>📊 {t.kpi.buttonLabel}</span>
@@ -161,11 +183,11 @@ export const Header: React.FC<HeaderProps> = ({
         {onSentryClick && (
           <button
             onClick={onSentryClick}
-            className="flex items-center gap-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 px-3 py-1.5 rounded-lg text-xs font-mono font-bold transition-all shadow-xs cursor-pointer"
-            title="Connect Sentry Webhook"
+            className="flex items-center gap-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 px-3 py-1.5 rounded-lg text-xs font-medium transition-all shadow-xs cursor-pointer"
+            title={t.header.sentryWebhookTooltip}
           >
-            <span className="w-1.5 h-1.5 rounded-full bg-rose-600 animate-pulse" />
-            <span>⚡ Sentry Webhook</span>
+            <span className="w-1.5 h-1.5 rounded-full bg-rose-600" />
+            <span>{t.header.sentryWebhookBtn}</span>
           </button>
         )}
 

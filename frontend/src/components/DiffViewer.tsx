@@ -12,7 +12,7 @@ interface DiffViewerProps {
 }
 
 export const DiffViewer: React.FC<DiffViewerProps> = ({ patches }) => {
-  const { t } = useLanguage();
+  const { t, format } = useLanguage();
   const [isSplitView, setIsSplitView] = useState(true);
   const [activeFileIndex, setActiveFileIndex] = useState(0);
 
@@ -108,17 +108,14 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({ patches }) => {
       </div>
 
       {/* Subheader */}
-      <div className="px-4 py-2 bg-slate-50/60 border-b border-slate-200 flex items-center justify-between text-[11px] font-mono text-slate-600">
+      <div className="px-4 py-2 bg-slate-50/60 border-b border-slate-200 flex items-center justify-between text-[11px] font-medium text-slate-600">
         <span className="flex items-center gap-1.5">
           <span className="w-2 h-2 rounded-full bg-rose-500" />
           {t.diffViewer.headOriginal}
         </span>
-        <span className="flex items-center gap-1.5 font-bold text-indigo-700">
+        <span className="flex items-center gap-1.5 font-semibold text-indigo-700">
           <span className="w-2 h-2 rounded-full bg-emerald-500" />
           {t.diffViewer.aiSynthesizedPatch}
-          <span className="text-[9px] bg-indigo-100 text-indigo-800 px-1 rounded uppercase">
-            {t.diffViewer.astVerified}
-          </span>
         </span>
       </div>
 
@@ -159,9 +156,9 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({ patches }) => {
       </div>
 
       {/* Real Patch Summary Strip */}
-      <div className="p-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between flex-wrap gap-2 text-xs font-mono text-slate-600">
-        <span>{allActions.length} patch</span>
-        <span>{currentAction.file_path}</span>
+      <div className="p-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between flex-wrap gap-2 text-xs text-slate-600">
+        <span>{format(t.diffViewer.patchCount, { count: allActions.length })}</span>
+        <span className="font-mono text-[11px]">{currentAction.file_path}</span>
       </div>
     </div>
   );

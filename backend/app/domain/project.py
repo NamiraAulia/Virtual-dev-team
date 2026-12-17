@@ -8,10 +8,19 @@ incremental scan checkpoints, and per-project Office 2D agent states.
 """
 
 from datetime import datetime, timezone
+from enum import Enum
 from typing import Optional
 
 # pyrefly: ignore [missing-import]
 from pydantic import BaseModel, Field, field_validator
+
+
+class ProjectAutonomyLevel(str, Enum):
+    """Per-project autonomy ceiling (prevents accidental auto-merge or patching)."""
+
+    ANALYSIS_ONLY = "analysis_only"  # Real work project: read-only advisory, never patch/PR
+    PR_ONLY = "pr_only"  # Personal project: proactive scan + self-heal up to Draft PR, NEVER auto-merge
+    AUTO_MERGE = "auto_merge"  # Explicit opt-in for full L5 auto-merge + watchdog
 
 
 class ProjectCreate(BaseModel):
@@ -50,6 +59,10 @@ class ProjectCreate(BaseModel):
     daily_token_limit: int = Field(default=50000, ge=1000, le=5000000)
     max_proposed_tasks: int = Field(default=10, ge=1, le=100)
     discord_webhook_url: Optional[str] = Field(default=None)
+    autonomy_level: ProjectAutonomyLevel = Field(
+        default=ProjectAutonomyLevel.PR_ONLY,
+        description="Per-project ceiling: analysis_only | pr_only (default) | auto_merge",
+    )
     is_active: bool = Field(default=True)
 
 
@@ -63,6 +76,7 @@ class ProjectUpdate(BaseModel):
     tokens_used_today: Optional[int] = Field(default=None, ge=0)
     max_proposed_tasks: Optional[int] = Field(default=None, ge=1, le=100)
     discord_webhook_url: Optional[str] = None
+    autonomy_level: Optional[ProjectAutonomyLevel] = None
     is_active: Optional[bool] = None
 
 

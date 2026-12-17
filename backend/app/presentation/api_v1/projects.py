@@ -90,8 +90,9 @@ def get_project_agent_states(
 class ScanTriggerRequest(BaseModel):
     """Optional parameters for triggering a proactive repository scan."""
 
-    max_files: int = 10
+    max_files: int = 20
     language: str = "id"
+    force: bool = False
 
 
 @router.post("/{project_id}/scan", response_model=ScanResult)
@@ -113,4 +114,5 @@ async def scan_project_repository(
         settings=settings,
         max_files=req.max_files,
         language=req.language,
+        force=req.force,
     )

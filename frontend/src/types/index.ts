@@ -1,8 +1,17 @@
+export type ExecutionMode = 'analysis_only' | 'plan_then_patch' | 'autonomous';
+
+export type AnalysisType =
+  | 'bug_rca'
+  | 'feature_analysis'
+  | 'gap_analysis'
+  | 'codebase_onboarding';
+
 export type TaskStatus =
   | 'proposed'
   | 'pending'
   | 'exploring'
   | 'plan_ready'
+  | 'analysis_completed'
   | 'patch_ready'
   | 'approved'
   | 'pr_created'
@@ -54,6 +63,20 @@ export interface VerificationBreakdown {
     window_minutes?: number;
     merged_sha?: string;
   } | null;
+  policy_decision?: {
+    decision?: 'auto_approve' | 'human_review' | 'blocked' | string;
+    risk_level?: string;
+    reasons?: string[];
+    policy_version?: string;
+  } | null;
+  sandbox?: {
+    passed?: boolean;
+    command?: string;
+    exit_code?: number;
+    duration_ms?: number;
+    summary?: string;
+    repair_attempts?: number;
+  } | null;
 }
 
 export interface Task {
@@ -64,6 +87,9 @@ export interface Task {
   project_id?: string | null;
   source?: string;
   fingerprint?: string | null;
+  execution_mode?: ExecutionMode;
+  analysis_type?: AnalysisType;
+  business_context?: string | null;
   status: TaskStatus;
   pr_number?: number | string | null;
   pr_url?: string | null;
@@ -118,7 +144,12 @@ export interface TaskCreateInput {
   description: string;
   repo_full_name: string;
   project_id?: string;
+  execution_mode?: ExecutionMode;
+  analysis_type?: AnalysisType;
+  business_context?: string;
 }
+
+export type ProjectAutonomyLevel = 'analysis_only' | 'pr_only' | 'auto_merge';
 
 export interface Project {
   id: string;
@@ -129,6 +160,7 @@ export interface Project {
   daily_token_limit: number;
   tokens_used_today: number;
   max_proposed_tasks: number;
+  autonomy_level?: ProjectAutonomyLevel;
   is_active: boolean;
   created_at: string;
   updated_at: string;
@@ -140,6 +172,7 @@ export interface ProjectCreateInput {
   default_branch?: string;
   last_scanned_commit_sha?: string;
   daily_token_limit?: number;
+  autonomy_level?: ProjectAutonomyLevel;
 }
 
 export interface ScanResult {
@@ -185,6 +218,64 @@ export interface ImpactAssessment {
   security: string;
 }
 
+export interface CriticalQuestion {
+  category: string;
+  question: string;
+  why_it_matters: string;
+  if_ignored_risk: string;
+}
+
+export interface BusinessFlowStep {
+  step_number: number;
+  actor: string;
+  action: string;
+  data_touched: string;
+  code_ref: string;
+}
+
+export interface BlastRadiusItem {
+  component: string;
+  impact_type: string;
+  severity: string;
+  reason: string;
+  code_ref: string;
+}
+
+export interface GapAnalysisItem {
+  area: string;
+  current_state: string;
+  target_state: string;
+  gap_description: string;
+  severity: string;
+  effort: string;
+  evidence: string;
+}
+
+export interface DecisionCriterion {
+  name: string;
+  weight: number;
+}
+
+export interface DecisionMatrixRow {
+  option_id: string;
+  scores: Record<string, number>;
+  pros: string;
+  cons: string;
+}
+
+export interface DecisionMatrix {
+  criteria: DecisionCriterion[];
+  rows: DecisionMatrixRow[];
+  weighted_totals: Record<string, number>;
+  winner?: string | null;
+}
+
+export interface PlanExportResponse {
+  task_id: string;
+  filename: string;
+  markdown: string;
+}
+
 export interface StandardPlan {
   task_id: string;
   problem_summary: string;
@@ -196,6 +287,17 @@ export interface StandardPlan {
   recommendation_reason: string;
   test_suggestions: string[];
   questions_for_owner: string[];
+  critical_questions?: CriticalQuestion[];
+  business_process_flow?: BusinessFlowStep[];
+  blast_radius?: BlastRadiusItem[];
+  gap_analysis?: GapAnalysisItem[];
+  decision_matrix?: DecisionMatrix | null;
+  is_fallback?: boolean;
+  fallback_reason?: string | null;
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  total_tokens?: number;
+  model_used?: string | null;
   selected_option?: string | null;
   created_at: string;
 }

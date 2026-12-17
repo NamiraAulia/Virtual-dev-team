@@ -70,6 +70,7 @@ class KPIService:
 
         accepted_statuses = {
             TaskStatus.APPROVED,
+            TaskStatus.ANALYSIS_COMPLETED,
             TaskStatus.PATCH_READY,
             TaskStatus.PR_CREATED,
             TaskStatus.MERGED_DEPLOYING,

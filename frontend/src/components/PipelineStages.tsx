@@ -1,10 +1,12 @@
 import React from 'react';
 import {
   CheckCircle2,
+  ClipboardList,
   Code2,
   Search,
   GitPullRequest,
-  Lock,
+  Clock,
+  XCircle,
 } from 'lucide-react';
 import type { TaskStatus } from '../types';
 import { useLanguage } from '../context/LanguageContext';
@@ -20,15 +22,18 @@ export const PipelineStages: React.FC<PipelineStagesProps> = ({
   hasPatches,
   hasPr,
 }) => {
-  const { t } = useLanguage();
+  const { t, format } = useLanguage();
 
-  // Determine state of each stage
+  // Determine state of each stage strictly from real task state
   const isPostPr =
     status === 'pr_created' ||
     status === 'merged_deploying' ||
     status === 'healed_verified';
-  const isTerminated = status === 'rejected' || status === 'failed' || status === 'auto_rolled_back';
-  const isStage1Done = !!status;
+  const isTerminated =
+    status === 'rejected' ||
+    status === 'failed' ||
+    status === 'auto_rolled_back';
+  const isStage1Done = Boolean(status);
   const isStage2Active = status === 'exploring';
   const isStage2Done =
     !isTerminated &&
@@ -43,46 +48,66 @@ export const PipelineStages: React.FC<PipelineStagesProps> = ({
         !hasPr &&
         status !== 'approved' &&
         !isPostPr));
-  const isStage3Done = !isTerminated && (status === 'approved' || isPostPr || hasPr);
-  const isStage4Done = !isTerminated && (status === 'approved' || isPostPr || hasPr);
+  const isStage3Done =
+    !isTerminated && (status === 'approved' || isPostPr || hasPr);
+  const isStage4Done =
+    !isTerminated && (status === 'approved' || isPostPr || hasPr);
   const isStage4Active = !isTerminated && status === 'patch_ready' && !hasPr;
 
   return (
     <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
-      {/* Stage 01: Telemetry Ingest */}
+      {/* Step 1: Task Selected */}
       <div
         className={`p-3 rounded-xl border flex items-center gap-3 transition-all ${
           isStage1Done
             ? 'bg-white border-emerald-200 shadow-xs'
-            : 'bg-slate-50 border-slate-200'
+            : 'bg-slate-50/70 border-slate-200 opacity-80'
         }`}
       >
-        <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center justify-center shrink-0">
-          <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+        <div
+          className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 ${
+            isStage1Done
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-600'
+              : 'bg-slate-100 border-slate-200 text-slate-400'
+          }`}
+        >
+          {isStage1Done ? (
+            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+          ) : (
+            <ClipboardList className="w-4 h-4" />
+          )}
         </div>
         <div className="min-w-0 flex-1">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] font-mono font-bold tracking-wider text-slate-500 uppercase">
-              Stage 01
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[10px] font-semibold tracking-wide text-slate-500 uppercase">
+              {format(t.stages.stepLabel, { num: 1 })}
             </span>
-            <span className="text-[10px] font-mono font-bold text-emerald-600 bg-emerald-50 px-1.5 py-0.2 rounded border border-emerald-100">
-              {t.stages.stage01.time}
+            <span
+              className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${
+                isStage1Done
+                  ? 'text-emerald-700 bg-emerald-50 border-emerald-100'
+                  : 'text-slate-500 bg-slate-100 border-slate-200'
+              }`}
+            >
+              {isStage1Done ? t.stages.statusDone : t.stages.statusPending}
             </span>
           </div>
-          <div className="font-bold text-xs text-slate-900 truncate">
+          <div className="font-semibold text-xs text-slate-900 truncate mt-0.5">
             {t.stages.stage01.title}
           </div>
-          <div className="text-[10px] text-slate-500 truncate">
-            {t.stages.stage01.desc}
+          <div className="text-[11px] text-slate-500 truncate">
+            {isStage1Done ? t.stages.stage01.desc : t.stages.stage01.descEmpty}
           </div>
         </div>
       </div>
 
-      {/* Stage 02: AST Exploration */}
+      {/* Step 2: Analysis & Plan */}
       <div
         className={`p-3 rounded-xl border flex items-center gap-3 transition-all ${
           isStage2Active
             ? 'bg-indigo-50/70 border-indigo-300 shadow-xs ring-2 ring-indigo-500/20'
+            : isTerminated
+            ? 'bg-rose-50/40 border-rose-200'
             : isStage2Done
             ? 'bg-white border-emerald-200 shadow-xs'
             : 'bg-slate-50/60 border-slate-200 opacity-75'
@@ -92,42 +117,56 @@ export const PipelineStages: React.FC<PipelineStagesProps> = ({
           className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border ${
             isStage2Active
               ? 'bg-indigo-100 border-indigo-300 text-indigo-700 animate-pulse'
+              : isTerminated
+              ? 'bg-rose-50 border-rose-200 text-rose-600'
               : isStage2Done
               ? 'bg-emerald-50 border-emerald-200 text-emerald-600'
               : 'bg-slate-100 border-slate-200 text-slate-400'
           }`}
         >
-          {isStage2Done ? (
+          {isTerminated ? (
+            <XCircle className="w-4 h-4 text-rose-600" />
+          ) : isStage2Done ? (
             <CheckCircle2 className="w-4 h-4 text-emerald-600" />
           ) : (
             <Code2 className="w-4 h-4" />
           )}
         </div>
         <div className="min-w-0 flex-1">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] font-mono font-bold tracking-wider text-slate-500 uppercase">
-              Stage 02
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[10px] font-semibold tracking-wide text-slate-500 uppercase">
+              {format(t.stages.stepLabel, { num: 2 })}
             </span>
             <span
-              className={`text-[10px] font-mono font-bold px-1.5 py-0.2 rounded border ${
+              className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${
                 isStage2Active
                   ? 'text-indigo-700 bg-indigo-100 border-indigo-200 animate-pulse'
-                  : 'text-emerald-700 bg-emerald-50 border-emerald-100'
+                  : isTerminated
+                  ? 'text-rose-700 bg-rose-50 border-rose-200'
+                  : isStage2Done
+                  ? 'text-emerald-700 bg-emerald-50 border-emerald-100'
+                  : 'text-slate-500 bg-slate-100 border-slate-200'
               }`}
             >
-              {isStage2Active ? t.stages.stage02.activeBadge : t.stages.stage02.time}
+              {isStage2Active
+                ? t.stages.statusActive
+                : isTerminated
+                ? t.stages.statusHalted
+                : isStage2Done
+                ? t.stages.statusDone
+                : t.stages.statusPending}
             </span>
           </div>
-          <div className="font-bold text-xs text-slate-900 truncate">
+          <div className="font-semibold text-xs text-slate-900 truncate mt-0.5">
             {t.stages.stage02.title}
           </div>
-          <div className="text-[10px] text-slate-500 truncate">
+          <div className="text-[11px] text-slate-500 truncate">
             {t.stages.stage02.desc}
           </div>
         </div>
       </div>
 
-      {/* Stage 03: RCA & Diff Review */}
+      {/* Step 3: Patch & QA Review */}
       <div
         className={`p-3 rounded-xl border flex items-center gap-3 transition-all ${
           isStage3Active
@@ -153,12 +192,12 @@ export const PipelineStages: React.FC<PipelineStagesProps> = ({
           )}
         </div>
         <div className="min-w-0 flex-1">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] font-mono font-bold tracking-wider text-slate-500 uppercase">
-              Stage 03
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[10px] font-semibold tracking-wide text-slate-500 uppercase">
+              {format(t.stages.stepLabel, { num: 3 })}
             </span>
             <span
-              className={`text-[10px] font-mono font-bold px-1.5 py-0.2 rounded border ${
+              className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${
                 isStage3Active
                   ? 'text-indigo-700 bg-indigo-100 border-indigo-200'
                   : isStage3Done
@@ -173,16 +212,16 @@ export const PipelineStages: React.FC<PipelineStagesProps> = ({
                 : t.stages.stage03.statusPending}
             </span>
           </div>
-          <div className="font-bold text-xs text-slate-900 truncate">
+          <div className="font-semibold text-xs text-slate-900 truncate mt-0.5">
             {t.stages.stage03.title}
           </div>
-          <div className="text-[10px] text-slate-500 truncate">
+          <div className="text-[11px] text-slate-500 truncate">
             {t.stages.stage03.desc}
           </div>
         </div>
       </div>
 
-      {/* Stage 04: PR Deployment */}
+      {/* Step 4: PR / Export Patch */}
       <div
         className={`p-3 rounded-xl border flex items-center gap-3 transition-all ${
           isStage4Done
@@ -206,16 +245,16 @@ export const PipelineStages: React.FC<PipelineStagesProps> = ({
           ) : isStage4Active ? (
             <GitPullRequest className="w-4 h-4 text-amber-600" />
           ) : (
-            <Lock className="w-4 h-4" />
+            <Clock className="w-4 h-4" />
           )}
         </div>
         <div className="min-w-0 flex-1">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] font-mono font-bold tracking-wider text-slate-500 uppercase">
-              Stage 04
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[10px] font-semibold tracking-wide text-slate-500 uppercase">
+              {format(t.stages.stepLabel, { num: 4 })}
             </span>
             <span
-              className={`text-[10px] font-mono font-bold px-1.5 py-0.2 rounded border ${
+              className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${
                 isStage4Done
                   ? 'text-emerald-700 bg-emerald-50 border-emerald-100'
                   : isStage4Active
@@ -230,10 +269,10 @@ export const PipelineStages: React.FC<PipelineStagesProps> = ({
                 : t.stages.stage04.statusLocked}
             </span>
           </div>
-          <div className="font-bold text-xs text-slate-900 truncate">
+          <div className="font-semibold text-xs text-slate-900 truncate mt-0.5">
             {t.stages.stage04.title}
           </div>
-          <div className="text-[10px] text-slate-500 truncate">
+          <div className="text-[11px] text-slate-500 truncate">
             {isStage4Done
               ? t.stages.stage04.descCreated
               : t.stages.stage04.descWaiting}

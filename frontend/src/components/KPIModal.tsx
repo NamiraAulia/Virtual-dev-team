@@ -26,16 +26,28 @@ export const KPIModal: React.FC<KPIModalProps> = ({ isOpen, onClose, activeRepo 
   const { t } = useLanguage();
   const [data, setData] = useState<KPISummaryResponse | null>(null);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState(false);
   const [newLesson, setNewLesson] = useState('');
   const [saving, setSaving] = useState(false);
+  const [prevIsOpen, setPrevIsOpen] = useState(false);
+
+  if (isOpen !== prevIsOpen) {
+    setPrevIsOpen(isOpen);
+    if (isOpen) {
+      setLoading(true);
+      setLoadError(false);
+    }
+  }
 
   const loadSummary = async () => {
     setLoading(true);
+    setLoadError(false);
     try {
       const res = await api.getKPISummary();
       setData(res);
     } catch (err) {
       console.error('Failed to load KPI summary', err);
+      setLoadError(true);
     } finally {
       setLoading(false);
     }
@@ -43,14 +55,30 @@ export const KPIModal: React.FC<KPIModalProps> = ({ isOpen, onClose, activeRepo 
 
   useEffect(() => {
     if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
+
+  useEffect(() => {
+    if (!isOpen) return;
     let active = true;
     api
       .getKPISummary()
       .then((res) => {
-        if (active) setData(res);
+        if (active) {
+          setData(res);
+          setLoadError(false);
+        }
       })
       .catch((err) => {
         console.error('Failed to load KPI summary', err);
+        if (active) setLoadError(true);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
       });
     return () => {
       active = false;
@@ -91,8 +119,14 @@ export const KPIModal: React.FC<KPIModalProps> = ({ isOpen, onClose, activeRepo 
   const metrics = data?.metrics;
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-3xl max-h-[88vh] flex flex-col overflow-hidden">
+    <div
+      className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+      onClick={onClose}
+    >
+      <div
+        className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-3xl max-h-[88vh] flex flex-col overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
         {/* Header */}
         <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
           <div className="flex items-center gap-3">
@@ -108,7 +142,7 @@ export const KPIModal: React.FC<KPIModalProps> = ({ isOpen, onClose, activeRepo 
             <button
               onClick={loadSummary}
               className="p-1.5 rounded-lg text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 transition-colors cursor-pointer"
-              title="Refresh"
+              title={t.kpi.refreshTooltip}
             >
               <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
             </button>
@@ -294,7 +328,7 @@ export const KPIModal: React.FC<KPIModalProps> = ({ isOpen, onClose, activeRepo 
                         <button
                           onClick={() => handleDeleteMemory(mem.id)}
                           className="p-1 text-slate-400 hover:text-rose-600 rounded cursor-pointer"
-                          title="Delete"
+                          title={t.kpi.deleteTooltip}
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -304,8 +338,13 @@ export const KPIModal: React.FC<KPIModalProps> = ({ isOpen, onClose, activeRepo 
                 )}
               </div>
             </>
+          ) : loadError ? (
+            <div className="py-10 text-center text-xs text-rose-600">{t.kpi.loadError}</div>
           ) : (
-            <div className="py-10 text-center text-xs text-slate-500">Loading KPI telemetry...</div>
+            <div className="py-10 text-center text-xs text-slate-500 flex flex-col items-center gap-2">
+              <RefreshCw className="w-5 h-5 animate-spin text-indigo-500" />
+              <span>{t.kpi.loadingTelemetry}</span>
+            </div>
           )}
         </div>
 

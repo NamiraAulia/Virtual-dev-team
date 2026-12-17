@@ -1,23 +1,11 @@
 import { useState, useEffect, lazy, Suspense } from "react";
-import {
-  QueryClient,
-  QueryClientProvider,
-  useQuery,
-  useMutation,
-  useQueryClient,
-} from "@tanstack/react-query";
-import { GitPullRequest, ExternalLink, Plus } from "lucide-react";
-import axios from "axios";
+import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
+import { GitPullRequest, ExternalLink, Plus, ChevronDown, ChevronUp, Trash2, MonitorPlay } from "lucide-react";
 import { api } from "./api/client";
-import type {
-  TaskCreateInput,
-  Task,
-  TaskLogEntry,
-  TaskDetail,
-  StandardPlan,
-  Project,
-  ProjectCreateInput,
-} from "./types";
+import type { Task, StandardPlan, Project } from "./types";
+import { usePersistentState } from "./hooks/usePersistentState";
+import { useTaskStream } from "./hooks/useTaskStream";
+import { useDashboardMutations } from "./hooks/useDashboardMutations";
 import { Sidebar } from "./components/Sidebar";
 import { Header } from "./components/Header";
 import { PipelineStages } from "./components/PipelineStages";
@@ -66,72 +54,34 @@ const queryClient = new QueryClient({
 
 function DashboardContent() {
   const qc = useQueryClient();
-  const { language, t } = useLanguage();
-  const [selectedTaskId, setSelectedTaskIdState] = useState<string | null>(
-    () => {
-      try {
-        return localStorage.getItem("virtual_dev_team_selected_task") || null;
-      } catch {
-        return null;
-      }
-    },
+  const { language, t, format } = useLanguage();
+  const [selectedTaskId, setSelectedTaskId] = usePersistentState(
+    "virtual_dev_team_selected_task",
+    null,
   );
-
-  const setSelectedTaskId = (taskId: string | null) => {
-    setSelectedTaskIdState(taskId);
-    try {
-      if (taskId) {
-        localStorage.setItem("virtual_dev_team_selected_task", taskId);
-      } else {
-        localStorage.removeItem("virtual_dev_team_selected_task");
-      }
-    } catch {
-      // Ignore storage error
-    }
-  };
-
-  const [selectedModel, setSelectedModelState] = useState<string>(() => {
-    return localStorage.getItem("patchops_ai_model") || "gemini-flash-latest";
-  });
-
-  const setSelectedModel = (modelId: string) => {
-    setSelectedModelState(modelId);
-    try {
-      localStorage.setItem("patchops_ai_model", modelId);
-    } catch {
-      // Ignore localStorage write error
-    }
-  };
+  const [selectedModelRaw, setSelectedModel] = usePersistentState(
+    "patchops_ai_model",
+    "gemini-flash-latest",
+  );
+  const selectedModel = selectedModelRaw || "gemini-flash-latest";
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isSentryModalOpen, setIsSentryModalOpen] = useState(false);
   const [isMorningDigestOpen, setIsMorningDigestOpen] = useState(false);
   const [isKPIOpen, setIsKPIOpen] = useState(false);
+  const [isMiniOfficeExpanded, setIsMiniOfficeExpanded] = useState(false);
+  const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [isBackendConnected, setIsBackendConnected] = useState(true);
   const [currentTab, setCurrentTab] = useState<SidebarTab>("dashboard");
 
-  const [selectedProjectId, setSelectedProjectIdState] = useState<
-    string | null
-  >(() => {
-    try {
-      return localStorage.getItem("virtual_dev_team_selected_project") || null;
-    } catch {
-      return null;
-    }
-  });
+  const [selectedProjectId, setSelectedProjectIdState] = usePersistentState(
+    "virtual_dev_team_selected_project",
+    null,
+  );
 
   const setSelectedProjectId = (projectId: string | null) => {
     setSelectedProjectIdState(projectId);
     setSelectedTaskId(null);
-    try {
-      if (projectId) {
-        localStorage.setItem("virtual_dev_team_selected_project", projectId);
-      } else {
-        localStorage.removeItem("virtual_dev_team_selected_project");
-      }
-    } catch {
-      // Ignore storage error
-    }
   };
 
   const { data: projects = [], isSuccess: isProjectsSuccess } = useQuery<
@@ -220,262 +170,33 @@ function DashboardContent() {
       : (planData as StandardPlan | null | undefined);
 
   // Real-time Server-Sent Events (SSE) Stream
-  useEffect(() => {
-    if (!effectiveTaskId || !isExploring) return;
+  useTaskStream(effectiveTaskId, isExploring);
 
-    const streamUrl = api.getTaskStreamUrl(effectiveTaskId);
-    const eventSource = new EventSource(streamUrl);
-
-    eventSource.onmessage = (event) => {
-      try {
-        const payload = JSON.parse(event.data);
-        if (payload.type === "log") {
-          qc.setQueryData<TaskLogEntry[]>(
-            ["task_logs", effectiveTaskId],
-            (oldLogs = []) => {
-              const exists = oldLogs.some(
-                (l) =>
-                  l.step_number === payload.data.step_number &&
-                  l.tool_name === payload.data.tool_name,
-              );
-              if (exists) return oldLogs;
-              return [...oldLogs, payload.data];
-            },
-          );
-        } else if (
-          payload.type === "patch_ready" ||
-          payload.type === "status_changed" ||
-          payload.type === "exploration_failed" ||
-          payload.type === "plan_ready"
-        ) {
-          qc.invalidateQueries({ queryKey: ["task", effectiveTaskId] });
-          qc.invalidateQueries({ queryKey: ["tasks"] });
-          qc.invalidateQueries({ queryKey: ["task_logs", effectiveTaskId] });
-          qc.invalidateQueries({ queryKey: ["plan", effectiveTaskId] });
-        }
-      } catch {
-        // Ping or non-json message
-      }
-    };
-
-    eventSource.onerror = () => {
-      // EventSource automatically retries on disconnect
-    };
-
-    return () => {
-      eventSource.close();
-    };
-  }, [effectiveTaskId, isExploring, qc]);
-
-  // Mutations
-  const createMutation = useMutation({
-    mutationFn: async ({
-      data,
-    }: {
-      data: TaskCreateInput;
-      autoRun: boolean;
-    }) => {
-      const matchedProjectId =
-        data.project_id ||
-        projects.find((p) => p.repo_full_name === data.repo_full_name)?.id ||
-        effectiveProjectId ||
-        undefined;
-      return await api.createTask({ ...data, project_id: matchedProjectId });
-    },
-    onSuccess: (newTask, { autoRun }) => {
-      qc.invalidateQueries({ queryKey: ["tasks"] });
-      setSelectedTaskId(newTask.id);
-      if (autoRun) {
-        runMutation.mutate({
-          taskId: newTask.id,
-          language,
-          model: selectedModel,
-        });
-      }
-    },
-  });
-
-  const runMutation = useMutation({
-    mutationFn: ({
-      taskId,
-      language,
-      model,
-    }: {
-      taskId: string;
-      language: string;
-      model: string;
-    }) => api.runTask(taskId, language, model),
-    onMutate: async ({ taskId }) => {
-      qc.setQueryData<TaskDetail | null>(["task", taskId], (old) => {
-        if (!old) return old;
-        return { ...old, task: { ...old.task, status: "exploring" } };
-      });
-    },
-    onSuccess: (_data, vars) => {
-      qc.invalidateQueries({ queryKey: ["tasks"] });
-      qc.invalidateQueries({ queryKey: ["task", vars.taskId] });
-      qc.invalidateQueries({ queryKey: ["plan", vars.taskId] });
-      qc.invalidateQueries({ queryKey: ["task_logs", vars.taskId] });
-    },
-    onError: (err: unknown) => {
-      qc.invalidateQueries({ queryKey: ["tasks"] });
-      qc.invalidateQueries({ queryKey: ["task", effectiveTaskId] });
-      qc.invalidateQueries({ queryKey: ["task_logs", effectiveTaskId] });
-      let detail = "Error occurred";
-      if (axios.isAxiosError(err)) {
-        detail = err.response?.data?.detail || err.message;
-      } else if (err instanceof Error) {
-        detail = err.message;
-      }
-      alert(`Autonomous AI Error: ${detail}`);
-    },
-  });
-
-  const resetMutation = useMutation({
-    mutationFn: (taskId: string) => api.resetTask(taskId),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["tasks"] });
-      qc.invalidateQueries({ queryKey: ["task", effectiveTaskId] });
-      qc.invalidateQueries({ queryKey: ["plan", effectiveTaskId] });
-      qc.invalidateQueries({ queryKey: ["task_logs", effectiveTaskId] });
-    },
-  });
-
-  const deleteMutation = useMutation({
-    mutationFn: (taskId: string) => api.deleteTask(taskId),
-    onSuccess: (_data, deletedId) => {
-      if (selectedTaskId === deletedId) {
-        setSelectedTaskId(null);
-      }
-      qc.invalidateQueries({ queryKey: ["tasks"] });
-    },
-  });
-
-  const approveMutation = useMutation({
-    mutationFn: ({
-      taskId,
-      language: lang,
-    }: {
-      taskId: string;
-      comment?: string;
-      language: string;
-    }) => api.approveTask(taskId, lang),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["tasks", selectedProjectId] });
-      qc.invalidateQueries({ queryKey: ["task", effectiveTaskId] });
-    },
-    onError: (err: unknown) => {
-      let detail = "Gagal membuat Draft PR";
-      if (axios.isAxiosError(err)) {
-        detail = err.response?.data?.detail || err.message;
-      } else if (err instanceof Error) {
-        detail = err.message;
-      }
-      alert(`Draft PR Error: ${detail}`);
-    },
-  });
-
-  const rejectMutation = useMutation({
-    mutationFn: ({ taskId, reason }: { taskId: string; reason?: string }) =>
-      api.rejectTask(taskId, reason),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["tasks"] });
-      qc.invalidateQueries({ queryKey: ["task", effectiveTaskId] });
-      qc.invalidateQueries({ queryKey: ["task_logs", effectiveTaskId] });
-      qc.invalidateQueries({ queryKey: ["plan", effectiveTaskId] });
-    },
-  });
-
-  const generatePlanMutation = useMutation({
-    mutationFn: (taskId: string) =>
-      api.generatePlan(taskId, language, selectedModel),
-    onSuccess: (newPlan) => {
-      qc.setQueryData(["plan", effectiveTaskId], newPlan);
-      qc.invalidateQueries({ queryKey: ["plan", effectiveTaskId] });
-      qc.invalidateQueries({ queryKey: ["task", effectiveTaskId] });
-      qc.invalidateQueries({ queryKey: ["tasks"] });
-    },
-    onError: (err: unknown) => {
-      let detail = "Gagal membuat plan";
-      if (axios.isAxiosError(err)) {
-        detail = err.response?.data?.detail || err.message;
-      } else if (err instanceof Error) {
-        detail = err.message;
-      }
-      alert(`Generate Plan Error: ${detail}`);
-    },
-  });
-
-  const decidePlanMutation = useMutation({
-    mutationFn: ({
-      taskId,
-      decision,
-      selectedOption,
-      notes,
-    }: {
-      taskId: string;
-      decision: "approve" | "revise" | "reject";
-      selectedOption?: string;
-      notes?: string;
-    }) =>
-      api.decidePlan(
-        taskId,
-        decision,
-        selectedOption,
-        notes,
-        decision === "approve",
-        language,
-        selectedModel,
-      ),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["plan", effectiveTaskId] });
-      qc.invalidateQueries({ queryKey: ["task", effectiveTaskId] });
-      qc.invalidateQueries({ queryKey: ["tasks"] });
-      qc.invalidateQueries({ queryKey: ["task_logs", effectiveTaskId] });
-    },
-    onError: (err: unknown) => {
-      let detail = "Gagal merekam keputusan";
-      if (axios.isAxiosError(err)) {
-        detail = err.response?.data?.detail || err.message;
-      } else if (err instanceof Error) {
-        detail = err.message;
-      }
-      alert(`Decision Error: ${detail}`);
-    },
-  });
-
-  const scanProjectMutation = useMutation({
-    mutationFn: (projectId: string) => api.scanProject(projectId, language),
-    onSuccess: (result) => {
-      qc.invalidateQueries({ queryKey: ["projects"] });
-      qc.invalidateQueries({ queryKey: ["tasks", selectedProjectId] });
-      alert(result.message);
-    },
-  });
-
-  const createProjectMutation = useMutation({
-    mutationFn: (payload: ProjectCreateInput) => api.createProject(payload),
-    onSuccess: (created) => {
-      qc.invalidateQueries({ queryKey: ["projects"] });
-      setSelectedProjectId(created.id);
-    },
-  });
-
-  const approveProposedMutation = useMutation({
-    mutationFn: (taskId: string) => api.approveProposedTask(taskId),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["tasks", selectedProjectId] });
-      qc.invalidateQueries({ queryKey: ["task", effectiveTaskId] });
-    },
-  });
-
-  const rejectProposedMutation = useMutation({
-    mutationFn: ({ taskId, reason }: { taskId: string; reason?: string }) =>
-      api.rejectProposedTask(taskId, reason),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["tasks", selectedProjectId] });
-      qc.invalidateQueries({ queryKey: ["task", effectiveTaskId] });
-    },
+  // Centralized Mutations
+  const {
+    createMutation,
+    runMutation,
+    resetMutation,
+    deleteMutation,
+    approveMutation,
+    rejectMutation,
+    generatePlanMutation,
+    decidePlanMutation,
+    scanProjectMutation,
+    createProjectMutation,
+    updateProjectMutation,
+    approveProposedMutation,
+    rejectProposedMutation,
+  } = useDashboardMutations({
+    projects,
+    effectiveProjectId,
+    selectedProjectId,
+    selectedTaskId,
+    effectiveTaskId,
+    language,
+    selectedModel,
+    setSelectedTaskId,
+    setSelectedProjectId,
   });
 
   const activeRepo =
@@ -494,11 +215,17 @@ function DashboardContent() {
         projects={projects}
         selectedProjectId={selectedProjectId}
         onProjectChange={setSelectedProjectId}
-        onScanProject={(pid) => scanProjectMutation.mutate(pid)}
+        onScanProject={(pid, force = false) => scanProjectMutation.mutate({ projectId: pid, force })}
         isScanningProject={scanProjectMutation.isPending}
         onCreateProject={async (payload) => {
           await createProjectMutation.mutateAsync(payload);
         }}
+        onUpdateProjectAutonomy={(projectId, autonomyLevel) =>
+          updateProjectMutation.mutate({ projectId, autonomy_level: autonomyLevel })
+        }
+        isUpdatingProjectAutonomy={updateProjectMutation.isPending}
+        isMobileOpen={isMobileSidebarOpen}
+        onMobileClose={() => setIsMobileSidebarOpen(false)}
       />
 
       <div className="flex-1 flex flex-col min-w-0">
@@ -507,6 +234,7 @@ function DashboardContent() {
           onSentryClick={() => setIsSentryModalOpen(true)}
           onMorningDigestClick={() => setIsMorningDigestOpen(true)}
           onKPIClick={() => setIsKPIOpen(true)}
+          onMenuClick={() => setIsMobileSidebarOpen(true)}
           isBackendConnected={isBackendConnected}
           activeRepo={activeRepo}
         />
@@ -526,61 +254,111 @@ function DashboardContent() {
                 isExploring={isExploring}
               />
 
-              <MiniOffice2D
-                status={activeTask?.status}
-                logs={taskLogs}
-                isExploring={isExploring}
-                onOpenFullOffice={() => setCurrentTab("office")}
-              />
+              {/* Collapsible Mini Office 2D (collapsed by default to keep workspace above the fold) */}
+              <div className="space-y-2">
+                <div className="bg-white border border-slate-200 rounded-xl px-4 py-2.5 shadow-xs flex items-center justify-between flex-wrap gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <MonitorPlay className="w-4 h-4 text-indigo-600 shrink-0" />
+                    <span className="text-xs font-bold text-slate-800">
+                      {t.miniOffice.title}
+                    </span>
+                    <span className="hidden sm:inline text-[11px] text-slate-400 truncate">
+                      — {t.commandBoard.miniOfficeHint}
+                    </span>
+                    {isExploring && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-mono font-semibold">
+                        <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 animate-pulse" />
+                        Live
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => setIsMiniOfficeExpanded((prev) => !prev)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 text-[11px] font-semibold text-slate-700 cursor-pointer transition-colors"
+                    >
+                      <span>
+                        {isMiniOfficeExpanded
+                          ? t.commandBoard.hideMiniOffice
+                          : t.commandBoard.showMiniOffice}
+                      </span>
+                      {isMiniOfficeExpanded ? (
+                        <ChevronUp className="w-3.5 h-3.5 text-slate-500" />
+                      ) : (
+                        <ChevronDown className="w-3.5 h-3.5 text-slate-500" />
+                      )}
+                    </button>
+                  </div>
+                </div>
 
-              <div className="flex items-center justify-between bg-white border border-slate-200 px-4 py-2 rounded-xl text-xs font-mono shadow-xs">
+                {isMiniOfficeExpanded && (
+                  <MiniOffice2D
+                    status={activeTask?.status}
+                    logs={taskLogs}
+                    isExploring={isExploring}
+                    onOpenFullOffice={() => setCurrentTab("office")}
+                  />
+                )}
+              </div>
+
+              <div className="flex items-center justify-between gap-2 bg-white border border-slate-200 px-4 py-2 rounded-xl text-xs font-mono shadow-xs">
                 <div className="flex items-center gap-2 overflow-x-auto max-w-full">
-                  <span className="text-slate-400 font-bold uppercase text-[10px]">
+                  <span className="text-slate-400 font-bold uppercase text-[10px] shrink-0">
                     {t.commandBoard.activeTaskLabel}
                   </span>
-                  {tasks.map((taskItem) => (
-                    <div
-                      key={taskItem.id}
-                      className={`inline-flex items-center rounded-lg text-xs font-mono font-medium transition-all ${
-                        taskItem.id === effectiveTaskId
-                          ? "bg-indigo-50 text-indigo-700 font-bold border border-indigo-200 shadow-2xs"
-                          : "text-slate-600 hover:bg-slate-100"
-                      }`}
-                    >
+                  {tasks.length === 0 ? (
+                    <span className="text-slate-400 text-xs font-sans italic">
+                      {t.commandBoard.noActiveTasks}
+                    </span>
+                  ) : (
+                    tasks.map((taskItem) => (
                       <button
+                        key={taskItem.id}
                         onClick={() => setSelectedTaskId(taskItem.id)}
-                        className="px-2.5 py-1 truncate max-w-[180px] cursor-pointer text-left"
+                        className={`px-2.5 py-1 rounded-lg text-xs font-mono font-medium truncate max-w-[200px] cursor-pointer text-left transition-all shrink-0 ${
+                          taskItem.id === effectiveTaskId
+                            ? "bg-indigo-50 text-indigo-700 font-bold border border-indigo-200 shadow-2xs"
+                            : "text-slate-600 hover:bg-slate-100 border border-transparent"
+                        }`}
                         title={taskItem.title}
                       >
                         {taskItem.title}
                       </button>
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          if (
-                            window.confirm(`Hapus task "${taskItem.title}"?`)
-                          ) {
-                            deleteMutation.mutate(taskItem.id);
-                          }
-                        }}
-                        disabled={deleteMutation.isPending}
-                        className="pr-2 pl-0.5 py-1 text-slate-400 hover:text-rose-600 cursor-pointer disabled:opacity-50"
-                        title="Hapus task"
-                        aria-label={`Hapus ${taskItem.title}`}
-                      >
-                        ×
-                      </button>
-                    </div>
-                  ))}
+                    ))
+                  )}
                 </div>
 
-                <button
-                  onClick={() => setIsModalOpen(true)}
-                  className="flex items-center gap-1 text-indigo-600 hover:text-indigo-800 font-bold text-xs shrink-0 pl-3 border-l border-slate-200 cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>{t.commandBoard.newButton}</span>
-                </button>
+                <div className="flex items-center gap-2 shrink-0 pl-3 border-l border-slate-200">
+                  {activeTask && (
+                    <button
+                      onClick={() => {
+                        if (
+                          window.confirm(
+                            format(t.commandBoard.confirmDeleteTask, {
+                              title: activeTask.title,
+                            }),
+                          )
+                        ) {
+                          deleteMutation.mutate(activeTask.id);
+                        }
+                      }}
+                      disabled={deleteMutation.isPending}
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer disabled:opacity-50"
+                      title={t.commandBoard.deleteActiveTaskTitle}
+                      aria-label={t.commandBoard.deleteActiveTaskTitle}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+
+                  <button
+                    onClick={() => setIsModalOpen(true)}
+                    className="flex items-center gap-1 text-indigo-600 hover:text-indigo-800 font-bold text-xs cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>{t.commandBoard.newButton}</span>
+                  </button>
+                </div>
               </div>
 
               {/* Standard Plan 7-Elemen & Decision Gate (AI Proposes, Human Decides) */}
@@ -600,6 +378,17 @@ function DashboardContent() {
                     notes,
                   })
                 }
+                onApproveProposed={() =>
+                  activeTask && approveProposedMutation.mutate(activeTask.id)
+                }
+                onRejectProposed={() =>
+                  activeTask &&
+                  rejectProposedMutation.mutate({ taskId: activeTask.id })
+                }
+                isProposedActionLoading={
+                  approveProposedMutation.isPending ||
+                  rejectProposedMutation.isPending
+                }
                 isDecideLoading={decidePlanMutation.isPending}
                 isGenerateLoading={generatePlanMutation.isPending}
               />
@@ -610,6 +399,7 @@ function DashboardContent() {
                     task={activeTask}
                     patches={activePatches}
                     logs={taskLogs}
+                    onNewTaskClick={() => setIsModalOpen(true)}
                   />
                 </div>
 
@@ -674,7 +464,7 @@ function DashboardContent() {
             <Suspense
               fallback={
                 <div className="p-8 text-center text-xs text-slate-500">
-                  Loading 2D Office...
+                  {t.common.loading}
                 </div>
               }
             >
@@ -766,7 +556,7 @@ function DashboardContent() {
                             {taskItem.repo_full_name} •{" "}
                             {taskItem.pr_number
                               ? `PR #${taskItem.pr_number}`
-                              : "Mode Intip"}
+                              : t.commandBoard.patchOnlyLabel}
                           </div>
                         </div>
 
@@ -802,11 +592,17 @@ function DashboardContent() {
             activeTask?.repo_full_name ||
             "NamiraAulia/gopos-app"
           }
+          projects={projects}
         />
 
         <SentryModal
           isOpen={isSentryModalOpen}
           onClose={() => setIsSentryModalOpen(false)}
+          defaultRepo={
+            activeProject?.repo_full_name ||
+            activeTask?.repo_full_name ||
+            "NamiraAulia/gopos-app"
+          }
           onTestTriggered={() => {
             qc.invalidateQueries({ queryKey: ["tasks"] });
           }}
