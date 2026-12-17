@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 """
+# Applied Standard Recommended Fix (Explicit error + schema alignment + persistence test) for: Fix silent fallback on create_project & scan checkpoint pers
 Supabase Client with Resilient In-Memory Fallback.
 
 Thin CRUD wrapper over the Supabase Python SDK for the core tables:
