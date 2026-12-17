@@ -137,7 +137,7 @@ class TestSafetyGuardAndKillSwitch(unittest.IsolatedAsyncioTestCase):
 
     def tearDown(self):
         reset_runtime_kill_switch()
-        app.dependency_overrides.clear()
+        _reset_settings_isolation()
 
     def test_env_and_runtime_kill_switch_halt_autonomous_pr(self):
         patch_set = _make_low_risk_patch(self.task.id)
