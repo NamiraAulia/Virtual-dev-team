@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import {
   Users,
   Send,
@@ -42,15 +42,17 @@ export const TeamDiscussion: React.FC<TeamDiscussionProps> = ({ task }) => {
   const [meetingSummary, setMeetingSummary] = useState<MeetingSummary | null>(null);
   const [meetingError, setMeetingError] = useState<string | null>(null);
   const [isMeetingRunning, setIsMeetingRunning] = useState(false);
+  const [prevTaskId, setPrevTaskId] = useState(task?.id);
 
   // Reset conversation & meeting state when switching to a different task
-  useEffect(() => {
+  if (prevTaskId !== task?.id) {
+    setPrevTaskId(task?.id);
     setMessages([]);
     setMeetingSummary(null);
     setMeetingTopic('');
     setMeetingError(null);
     setInputMessage('');
-  }, [task?.id]);
+  }
 
   if (!task) {
     return (

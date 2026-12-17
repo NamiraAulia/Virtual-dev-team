@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Sparkles,
   CheckCircle2,
@@ -52,10 +52,28 @@ export const PlanViewer: React.FC<PlanViewerProps> = ({
   isProposedActionLoading = false,
 }) => {
   const { t, format } = useLanguage();
-  const [selectedOptionId, setSelectedOptionId] = useState<string>('B');
+  const [userSelection, setUserSelection] = useState<{ key: string; optionId: string } | null>(null);
   const [showRevisionModal, setShowRevisionModal] = useState(false);
   const [revisionNotes, setRevisionNotes] = useState('');
   const [isExporting, setIsExporting] = useState(false);
+
+  const selectionKey = `${task?.id ?? ''}:${plan?.selected_option ?? ''}:${plan?.recommendation ?? ''}`;
+
+  const defaultOptionId = useMemo(() => {
+    if (!plan) return 'B';
+    if (plan.selected_option) return plan.selected_option;
+    const recommended = plan.options?.find((opt) => plan.recommendation?.includes(opt.id));
+    if (recommended) return recommended.id;
+    if (plan.options && plan.options.length > 0) return plan.options[0].id;
+    return 'B';
+  }, [plan]);
+
+  const selectedOptionId =
+    userSelection && userSelection.key === selectionKey ? userSelection.optionId : defaultOptionId;
+
+  const setSelectedOptionId = (optionId: string) => {
+    setUserSelection({ key: selectionKey, optionId });
+  };
 
   const handleExportMarkdown = async () => {
     if (!task) return;
@@ -77,20 +95,6 @@ export const PlanViewer: React.FC<PlanViewerProps> = ({
       setIsExporting(false);
     }
   };
-
-  useEffect(() => {
-    if (!plan) return;
-    if (plan.selected_option) {
-      setSelectedOptionId(plan.selected_option);
-      return;
-    }
-    const recommended = plan.options?.find((opt) => plan.recommendation?.includes(opt.id));
-    if (recommended) {
-      setSelectedOptionId(recommended.id);
-    } else if (plan.options && plan.options.length > 0) {
-      setSelectedOptionId(plan.options[0].id);
-    }
-  }, [plan?.selected_option, plan?.recommendation, task?.id]);
 
   if (!task) return null;
 

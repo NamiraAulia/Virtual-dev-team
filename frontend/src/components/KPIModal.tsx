@@ -29,6 +29,15 @@ export const KPIModal: React.FC<KPIModalProps> = ({ isOpen, onClose, activeRepo 
   const [loadError, setLoadError] = useState(false);
   const [newLesson, setNewLesson] = useState('');
   const [saving, setSaving] = useState(false);
+  const [prevIsOpen, setPrevIsOpen] = useState(false);
+
+  if (isOpen !== prevIsOpen) {
+    setPrevIsOpen(isOpen);
+    if (isOpen) {
+      setLoading(true);
+      setLoadError(false);
+    }
+  }
 
   const loadSummary = async () => {
     setLoading(true);
@@ -56,12 +65,13 @@ export const KPIModal: React.FC<KPIModalProps> = ({ isOpen, onClose, activeRepo 
   useEffect(() => {
     if (!isOpen) return;
     let active = true;
-    setLoading(true);
-    setLoadError(false);
     api
       .getKPISummary()
       .then((res) => {
-        if (active) setData(res);
+        if (active) {
+          setData(res);
+          setLoadError(false);
+        }
       })
       .catch((err) => {
         console.error('Failed to load KPI summary', err);

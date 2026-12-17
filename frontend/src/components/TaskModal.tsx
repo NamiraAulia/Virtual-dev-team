@@ -42,16 +42,23 @@ export const TaskModal: React.FC<TaskModalProps> = ({
   const [repo, setRepo] = useState(defaultRepo);
   const [autoRun, setAutoRun] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [prevSync, setPrevSync] = useState({ isOpen, defaultRepo });
+
+  if (prevSync.isOpen !== isOpen || prevSync.defaultRepo !== defaultRepo) {
+    setPrevSync({ isOpen, defaultRepo });
+    if (isOpen) {
+      setRepo(defaultRepo);
+    }
+  }
 
   useEffect(() => {
     if (!isOpen) return;
-    setRepo(defaultRepo);
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, defaultRepo, onClose]);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
