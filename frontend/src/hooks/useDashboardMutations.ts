@@ -149,9 +149,9 @@ export function useDashboardMutations({
   const generatePlanMutation = useMutation({
     mutationFn: (taskId: string) =>
       api.generatePlan(taskId, language, selectedModel),
-    onSuccess: (newPlan) => {
-      qc.setQueryData(["plan", effectiveTaskId], newPlan);
-      invalidateTaskContext(effectiveTaskId);
+    onSuccess: (newPlan, taskId) => {
+      qc.setQueryData(["plan", taskId], newPlan);
+      invalidateTaskContext(taskId);
     },
     onError: (err: unknown) => {
       alert(`Generate Plan Error: ${extractErrorMessage(err, "Gagal membuat plan")}`);
@@ -166,7 +166,7 @@ export function useDashboardMutations({
       notes,
     }: {
       taskId: string;
-      decision: "approve" | "revise" | "reject";
+      decision: "approve" | "revise" | "reject" | "complete_analysis";
       selectedOption?: string;
       notes?: string;
     }) =>
@@ -186,7 +186,8 @@ export function useDashboardMutations({
   });
 
   const scanProjectMutation = useMutation({
-    mutationFn: (projectId: string) => api.scanProject(projectId, language),
+    mutationFn: ({ projectId, force = false }: { projectId: string; force?: boolean }) =>
+      api.scanProject(projectId, language, force),
     onSuccess: (result) => {
       qc.invalidateQueries({ queryKey: ["projects"] });
       qc.invalidateQueries({ queryKey: ["tasks", selectedProjectId] });
@@ -199,6 +200,19 @@ export function useDashboardMutations({
     onSuccess: (created) => {
       qc.invalidateQueries({ queryKey: ["projects"] });
       setSelectedProjectId(created.id);
+    },
+  });
+
+  const updateProjectMutation = useMutation({
+    mutationFn: ({
+      projectId,
+      autonomy_level,
+    }: {
+      projectId: string;
+      autonomy_level: "analysis_only" | "pr_only" | "auto_merge";
+    }) => api.updateProject(projectId, { autonomy_level }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["projects"] });
     },
   });
 
@@ -230,6 +244,7 @@ export function useDashboardMutations({
     decidePlanMutation,
     scanProjectMutation,
     createProjectMutation,
+    updateProjectMutation,
     approveProposedMutation,
     rejectProposedMutation,
   };

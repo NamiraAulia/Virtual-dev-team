@@ -9,11 +9,13 @@ import type {
   TaskCreateInput,
   TaskLogEntry,
   StandardPlan,
+  PlanExportResponse,
   MeetingSummary,
   MorningDigest,
   KPISummaryResponse,
   EpisodicMemoryRecord,
   Project,
+  ProjectAutonomyLevel,
   ProjectCreateInput,
   ScanResult,
   AgentStateRecord,
@@ -109,13 +111,25 @@ export const api = {
     return response.data;
   },
 
+  updateProject: async (
+    projectId: string,
+    payload: { autonomy_level?: ProjectAutonomyLevel; name?: string },
+  ): Promise<Project> => {
+    const response = await apiClient.patch<Project>(
+      `/projects/${projectId}`,
+      payload,
+    );
+    return response.data;
+  },
+
   scanProject: async (
     projectId: string,
     language: string = "id",
+    force: boolean = false,
   ): Promise<ScanResult> => {
     const response = await apiClient.post<ScanResult>(
       `/projects/${projectId}/scan`,
-      { max_files: 10, language },
+      { max_files: 20, language, force },
     );
     return response.data;
   },
@@ -272,27 +286,40 @@ export const api = {
     const modelParam = model ? `&model=${encodeURIComponent(model)}` : "";
     const response = await apiClient.post<StandardPlan>(
       `/tasks/${taskId}/plan/generate?language=${encodeURIComponent(language)}${modelParam}`,
+      null,
+      { timeout: 180000 },
+    );
+    return response.data;
+  },
+
+  exportPlan: async (taskId: string): Promise<PlanExportResponse> => {
+    const response = await apiClient.get<PlanExportResponse>(
+      `/tasks/${taskId}/plan/export`,
     );
     return response.data;
   },
 
   decidePlan: async (
     taskId: string,
-    decision: "approve" | "revise" | "reject",
+    decision: "approve" | "revise" | "reject" | "complete_analysis",
     selectedOption?: string,
     notes?: string,
     autoGeneratePatch: boolean = true,
     language: string = "id",
     model?: string,
   ): Promise<Task> => {
-    const response = await apiClient.post<Task>(`/tasks/${taskId}/decide`, {
-      decision,
-      selected_option: selectedOption,
-      notes,
-      auto_generate_patch: decision === "approve" ? autoGeneratePatch : false,
-      language,
-      model,
-    });
+    const response = await apiClient.post<Task>(
+      `/tasks/${taskId}/decide`,
+      {
+        decision,
+        selected_option: selectedOption,
+        notes,
+        auto_generate_patch: decision === "approve" ? autoGeneratePatch : false,
+        language,
+        model,
+      },
+      { timeout: 180000 },
+    );
     return response.data;
   },
 

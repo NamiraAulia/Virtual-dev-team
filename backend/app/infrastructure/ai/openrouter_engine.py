@@ -10,6 +10,7 @@ Includes local verification (search_block exact match) and self-repair retry loo
 Enforces a 5-round exploration guardrail and 2-attempt self-repair limit.
 """
 
+from typing import Optional
 import json
 import logging
 import re
@@ -53,7 +54,9 @@ async def call_openai_compatible_chat(
     system_instruction: str,
     user_prompt: str,
     temperature: float = 0.0,
-    timeout: float = 90.0,
+    timeout: float = 45.0,
+    max_tokens: int = 8192,
+    usage_out: Optional[dict[str, int]] = None,
 ) -> str:
     """Single-turn helper for OpenAI-compatible `/chat/completions` endpoints (e.g. FreePI DeepSeek)."""
     url = normalize_chat_completions_url(base_url)
@@ -68,17 +71,47 @@ async def call_openai_compatible_chat(
             {"role": "user", "content": user_prompt},
         ],
         "temperature": temperature,
+        "max_tokens": max_tokens,
     }
     async with httpx.AsyncClient(timeout=timeout) as client:
         resp = await client.post(url, headers=headers, json=payload)
         if resp.status_code != 200:
             raise RuntimeError(f"OpenAI-compatible API error {resp.status_code}: {resp.text[:300]}")
         data = resp.json()
+    if usage_out is not None and isinstance(data, dict):
+        raw_usage = data.get("usage")
+        if isinstance(raw_usage, dict):
+            p_tok = int(raw_usage.get("prompt_tokens") or 0)
+            c_tok = int(raw_usage.get("completion_tokens") or 0)
+            t_tok = int(raw_usage.get("total_tokens") or (p_tok + c_tok))
+            usage_out["prompt_tokens"] = usage_out.get("prompt_tokens", 0) + p_tok
+            usage_out["completion_tokens"] = usage_out.get("completion_tokens", 0) + c_tok
+            usage_out["total_tokens"] = usage_out.get("total_tokens", 0) + t_tok
     choices = data.get("choices") or []
     if not choices:
         raise RuntimeError("OpenAI-compatible API returned empty choices")
-    content = (choices[0].get("message") or {}).get("content") or ""
-    return str(content).strip()
+    choice0 = choices[0] or {}
+    message = choice0.get("message") or {}
+    finish_reason = choice0.get("finish_reason")
+    content = str(message.get("content") or "").strip()
+    if content:
+        return content
+
+    # Some reasoning models (e.g. DeepSeek R1/V4 on OpenAI-compatible gateways) emit output in
+    # `reasoning_content` / `reasoning` when `content` is empty or truncated by token limit.
+    reasoning = str(message.get("reasoning_content") or message.get("reasoning") or "").strip()
+    if reasoning and "{" in reasoning and "}" in reasoning:
+        logger.warning(
+            "OpenAI-compatible model '%s' returned empty content (finish_reason=%s); recovering JSON from reasoning_content (%d chars).",
+            model,
+            finish_reason,
+            len(reasoning),
+        )
+        return reasoning
+
+    raise RuntimeError(
+        f"OpenAI-compatible API returned empty content (model={model}, finish_reason={finish_reason}, reasoning_len={len(reasoning)})"
+    )
 
 SYSTEM_INSTRUCTION = """You are an elite Autonomous Software Maintenance AI Engineer.
 Your mission is to investigate an issue or task in a GitHub repository, identify the root cause, and propose a precise search-and-replace patch.

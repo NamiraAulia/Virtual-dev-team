@@ -102,28 +102,58 @@ class SupabaseClient:
                     data = json.load(f)
 
                 for k, v in data.get("projects", {}).items():
-                    cls._mem_projects[k] = ProjectRecord(**v)
+                    try:
+                        cls._mem_projects[k] = ProjectRecord(**v)
+                    except Exception as item_err:
+                        logger.debug("Skipping malformed project %s in local_db.json: %s", k, item_err)
 
                 for pid, roles in data.get("agent_states", {}).items():
-                    cls._mem_agent_states[pid] = {
-                        role: AgentStateRecord(**state) for role, state in roles.items()
-                    }
+                    parsed_roles: dict[str, AgentStateRecord] = {}
+                    for role, state in roles.items():
+                        try:
+                            parsed_roles[role] = AgentStateRecord(**state)
+                        except Exception:
+                            pass
+                    if parsed_roles:
+                        cls._mem_agent_states[pid] = parsed_roles
 
                 for k, v in data.get("tasks", {}).items():
-                    cls._mem_tasks[k] = TaskRecord(**v)
+                    try:
+                        cls._mem_tasks[k] = TaskRecord(**v)
+                    except Exception as item_err:
+                        logger.debug("Skipping malformed task %s in local_db.json: %s", k, item_err)
 
                 for k, patch_list in data.get("patches", {}).items():
-                    cls._mem_patches[k] = [PatchRecord(**p) for p in patch_list]
+                    parsed_patches: list[PatchRecord] = []
+                    for p in patch_list:
+                        try:
+                            parsed_patches.append(PatchRecord(**p))
+                        except Exception:
+                            pass
+                    cls._mem_patches[k] = parsed_patches
 
                 for k, log_list in data.get("logs", {}).items():
-                    cls._mem_logs[k] = [TaskLogEntry(**l) for l in log_list]
+                    parsed_logs: list[TaskLogEntry] = []
+                    for l in log_list:
+                        try:
+                            parsed_logs.append(TaskLogEntry(**l))
+                        except Exception:
+                            pass
+                    cls._mem_logs[k] = parsed_logs
 
                 for k, plan_data in data.get("plans", {}).items():
-                    cls._plans_cache[k] = StandardPlan(**plan_data)
+                    try:
+                        cls._plans_cache[k] = StandardPlan(**plan_data)
+                    except Exception as item_err:
+                        logger.debug("Skipping malformed plan %s in local_db.json: %s", k, item_err)
 
-                cls._mem_memories = [
-                    EpisodicMemoryRecord(**m) for m in data.get("episodic_memories", [])
-                ]
+                parsed_memories: list[EpisodicMemoryRecord] = []
+                for m in data.get("episodic_memories", []):
+                    try:
+                        parsed_memories.append(EpisodicMemoryRecord(**m))
+                    except Exception:
+                        pass
+                cls._mem_memories = parsed_memories
 
                 logger.info("SupabaseClient: Successfully loaded %d tasks from local_db.json", len(cls._mem_tasks))
                 return
@@ -235,17 +265,28 @@ class SupabaseClient:
             tokens_used_today=0,
             max_proposed_tasks=project.max_proposed_tasks,
             discord_webhook_url=project.discord_webhook_url,
+            autonomy_level=project.autonomy_level,
             is_active=project.is_active,
             created_at=now,
             updated_at=now,
         )
         if self._client and not SupabaseClient._offline_mode:
+            payload = record.model_dump(mode="json")
             try:
-                res = self._client.table("projects").insert(record.model_dump(mode="json")).execute()
+                res = self._client.table("projects").insert(payload).execute()
                 if res.data and len(res.data) > 0:
                     record = ProjectRecord(**cast(dict[str, Any], res.data[0]))
             except Exception as e:
-                logger.warning("Supabase create_project failed, using local memory: %s", e)
+                # Retry without newer optional column (autonomy_level) if remote DB schema isn't migrated yet
+                legacy_payload = {k: v for k, v in payload.items() if k != "autonomy_level"}
+                try:
+                    res = self._client.table("projects").insert(legacy_payload).execute()
+                    if res.data and len(res.data) > 0:
+                        merged = dict(cast(dict[str, Any], res.data[0]))
+                        merged.setdefault("autonomy_level", project.autonomy_level.value)
+                        record = ProjectRecord(**merged)
+                except Exception:
+                    logger.warning("Supabase create_project failed, using local memory: %s", e)
 
         self._mem_projects[record.id] = record
         SupabaseClient._persist_to_file()
@@ -362,27 +403,47 @@ class SupabaseClient:
         initial_status = task.initial_status or TaskStatus.PENDING
 
         if self._client and not SupabaseClient._offline_mode:
+            core_data = {
+                "title": task.title,
+                "description": task.description,
+                "repo_full_name": task.repo_full_name,
+                "project_id": resolved_project_id,
+                "source": task.source,
+                "fingerprint": task.fingerprint,
+                "status": initial_status.value,
+                "created_at": now,
+                "updated_at": now,
+            }
+            full_data = {
+                **core_data,
+                "execution_mode": task.execution_mode.value,
+                "analysis_type": task.analysis_type.value,
+                "business_context": task.business_context,
+            }
             try:
-                data = {
-                    "title": task.title,
-                    "description": task.description,
-                    "repo_full_name": task.repo_full_name,
-                    "project_id": resolved_project_id,
-                    "source": task.source,
-                    "fingerprint": task.fingerprint,
-                    "status": initial_status.value,
-                    "created_at": now,
-                    "updated_at": now,
-                }
-                result = self._client.table("tasks").insert(data).execute()
+                result = self._client.table("tasks").insert(full_data).execute()
                 if result.data and len(result.data) > 0:
                     row = cast(dict[str, Any], result.data[0])
                     record = TaskRecord(**row)
                     self._mem_tasks[record.id] = record
+                    SupabaseClient._persist_to_file()
                     return record
             except Exception as e:
-                logger.warning("Supabase create_task failed, falling back to in-memory: %s", e)
-                SupabaseClient._offline_mode = True
+                # Retry with core legacy columns if remote Supabase table lacks new Mode 1 columns yet
+                try:
+                    result = self._client.table("tasks").insert(core_data).execute()
+                    if result.data and len(result.data) > 0:
+                        row = dict(cast(dict[str, Any], result.data[0]))
+                        row.setdefault("execution_mode", task.execution_mode.value)
+                        row.setdefault("analysis_type", task.analysis_type.value)
+                        row.setdefault("business_context", task.business_context)
+                        record = TaskRecord(**row)
+                        self._mem_tasks[record.id] = record
+                        SupabaseClient._persist_to_file()
+                        return record
+                except Exception:
+                    logger.warning("Supabase create_task failed, falling back to in-memory: %s", e)
+                    SupabaseClient._offline_mode = True
 
         # In-memory creation
         task_id = str(uuid.uuid4())
@@ -394,6 +455,9 @@ class SupabaseClient:
             project_id=resolved_project_id,
             source=task.source,
             fingerprint=task.fingerprint,
+            execution_mode=task.execution_mode,
+            analysis_type=task.analysis_type,
+            business_context=task.business_context,
             status=initial_status,
             created_at=datetime.now(timezone.utc),
             updated_at=datetime.now(timezone.utc),
@@ -402,6 +466,19 @@ class SupabaseClient:
         SupabaseClient._persist_to_file()
         logger.info("Created in-memory task id=%s title='%s'", task_id, task.title)
         return record
+
+    def _merge_local_task_metadata(self, row: dict[str, Any]) -> TaskRecord:
+        """Preserve local Mode 1 metadata if remote Supabase schema hasn't added those columns yet."""
+        merged = dict(row)
+        cached = self._mem_tasks.get(str(merged.get("id", "")))
+        if cached:
+            if "execution_mode" not in merged or merged.get("execution_mode") is None:
+                merged["execution_mode"] = cached.execution_mode.value
+            if "analysis_type" not in merged or merged.get("analysis_type") is None:
+                merged["analysis_type"] = cached.analysis_type.value
+            if "business_context" not in merged or merged.get("business_context") is None:
+                merged["business_context"] = cached.business_context
+        return TaskRecord(**merged)
 
     def get_task(self, task_id: str) -> TaskRecord | None:
         """Fetch a single task by ID. Returns None if not found."""
@@ -414,7 +491,7 @@ class SupabaseClient:
                     .execute()
                 )
                 if result.data and len(result.data) > 0:
-                    return TaskRecord(**cast(dict[str, Any], result.data[0]))
+                    return self._merge_local_task_metadata(cast(dict[str, Any], result.data[0]))
             except Exception as e:
                 logger.warning("Supabase get_task failed, falling back to memory: %s", e)
                 SupabaseClient._offline_mode = True
@@ -436,7 +513,10 @@ class SupabaseClient:
                 if status:
                     query = query.eq("status", status.value)
                 result = query.order("created_at", desc=True).execute()
-                records = [TaskRecord(**cast(dict[str, Any], row)) for row in (result.data or [])]
+                records = [
+                    self._merge_local_task_metadata(cast(dict[str, Any], row))
+                    for row in (result.data or [])
+                ]
                 for r in records:
                     self._mem_tasks[r.id] = r
                 return records
@@ -465,6 +545,7 @@ class SupabaseClient:
                 and task.status
                 not in (
                     TaskStatus.REJECTED,
+                    TaskStatus.ANALYSIS_COMPLETED,
                     TaskStatus.PR_CREATED,
                     TaskStatus.MERGED_DEPLOYING,
                     TaskStatus.HEALED_VERIFIED,

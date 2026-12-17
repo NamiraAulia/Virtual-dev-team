@@ -5,8 +5,10 @@ import {
   Play,
   GitFork,
   AlertCircle,
+  ShieldCheck,
+  Wrench,
 } from 'lucide-react';
-import type { TaskCreateInput, Project } from '../types';
+import type { TaskCreateInput, Project, ExecutionMode, AnalysisType } from '../types';
 import { useLanguage } from '../context/LanguageContext';
 
 interface TaskModalProps {
@@ -34,18 +36,22 @@ export const TaskModal: React.FC<TaskModalProps> = ({
   const { t } = useLanguage();
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
+  const [businessContext, setBusinessContext] = useState('');
+  const [executionMode, setExecutionMode] = useState<ExecutionMode>('analysis_only');
+  const [analysisType, setAnalysisType] = useState<AnalysisType>('feature_analysis');
   const [repo, setRepo] = useState(defaultRepo);
   const [autoRun, setAutoRun] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
+    setRepo(defaultRepo);
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
+  }, [isOpen, defaultRepo, onClose]);
 
   if (!isOpen) return null;
 
@@ -91,9 +97,15 @@ export const TaskModal: React.FC<TaskModalProps> = ({
         title: title.trim(),
         description: description.trim(),
         repo_full_name: cleanRepo,
+        execution_mode: executionMode,
+        analysis_type: analysisType,
+        business_context: businessContext.trim() || undefined,
       },
       autoRun
     );
+    setTitle('');
+    setDescription('');
+    setBusinessContext('');
     onClose();
   };
 
@@ -130,13 +142,87 @@ export const TaskModal: React.FC<TaskModalProps> = ({
         </div>
 
         {/* Modal Form Body */}
-        <form onSubmit={handleSubmit} className="p-5 space-y-4">
+        <form onSubmit={handleSubmit} className="p-5 space-y-4 max-h-[82vh] overflow-y-auto">
           {error && (
             <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl flex items-center gap-2 text-rose-800 text-xs font-mono">
               <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
               <span>{error}</span>
             </div>
           )}
+
+          {/* Execution Mode Selector */}
+          <div className="space-y-1.5">
+            <label className="text-xs font-bold text-slate-700">
+              {t.taskModal.executionModeLabel}
+            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setExecutionMode('analysis_only')}
+                className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                  executionMode === 'analysis_only'
+                    ? 'bg-emerald-50 border-emerald-400 ring-1 ring-emerald-400/30'
+                    : 'bg-white border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
+                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  <span>{t.taskModal.modeAnalysisOnlyTitle}</span>
+                </div>
+                <p className="text-[11px] text-slate-500 mt-0.5 leading-snug">
+                  {t.taskModal.modeAnalysisOnlyDesc}
+                </p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setExecutionMode('plan_then_patch')}
+                className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                  executionMode === 'plan_then_patch'
+                    ? 'bg-indigo-50 border-indigo-400 ring-1 ring-indigo-400/30'
+                    : 'bg-white border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
+                  <Wrench className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                  <span>{t.taskModal.modePlanPatchTitle}</span>
+                </div>
+                <p className="text-[11px] text-slate-500 mt-0.5 leading-snug">
+                  {t.taskModal.modePlanPatchDesc}
+                </p>
+              </button>
+            </div>
+          </div>
+
+          {/* Analysis Focus Pills */}
+          <div className="space-y-1.5">
+            <label className="text-xs font-bold text-slate-700">
+              {t.taskModal.analysisTypeLabel}
+            </label>
+            <div className="flex flex-wrap gap-1.5">
+              {(
+                [
+                  { id: 'feature_analysis', label: t.taskModal.typeFeatureAnalysis },
+                  { id: 'gap_analysis', label: t.taskModal.typeGapAnalysis },
+                  { id: 'codebase_onboarding', label: t.taskModal.typeOnboarding },
+                  { id: 'bug_rca', label: t.taskModal.typeBugRca },
+                ] as const
+              ).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setAnalysisType(item.id)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all border cursor-pointer ${
+                    analysisType === item.id
+                      ? 'bg-indigo-600 border-indigo-600 text-white shadow-2xs'
+                      : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          </div>
 
           {/* Repo Input with Quick Selectors */}
           <div className="space-y-1.5">
@@ -211,6 +297,23 @@ export const TaskModal: React.FC<TaskModalProps> = ({
               onChange={(e) => setDescription(e.target.value)}
               placeholder={t.taskModal.descPlaceholder}
               className="w-full text-xs font-mono px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 resize-none"
+            />
+          </div>
+
+          {/* Optional Business Context / Stakeholder Request */}
+          <div className="space-y-1.5">
+            <label className="text-xs font-bold text-slate-700 flex items-center justify-between">
+              <span>{t.taskModal.businessContextLabel}</span>
+              <span className="text-[10px] font-normal text-slate-400">
+                {t.taskModal.businessContextHint}
+              </span>
+            </label>
+            <textarea
+              rows={2}
+              value={businessContext}
+              onChange={(e) => setBusinessContext(e.target.value)}
+              placeholder={t.taskModal.businessContextPlaceholder}
+              className="w-full text-xs px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 resize-none"
             />
           </div>
 

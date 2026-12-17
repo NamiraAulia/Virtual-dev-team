@@ -19,6 +19,8 @@ from app.infrastructure.ai.ast_verifier import validate_patched_syntax
 
 IGNORED_PATH_PARTS = (
     "node_modules/",
+    ".next/",
+    "vendor/",
     "venv/",
     ".venv/",
     "dist/",
@@ -26,13 +28,21 @@ IGNORED_PATH_PARTS = (
     ".git/",
     "__pycache__/",
 )
-SOURCE_EXTENSIONS = (".py", ".ts", ".tsx", ".js", ".jsx", ".json")
+SOURCE_EXTENSIONS = (".py", ".go", ".ts", ".tsx", ".js", ".jsx", ".json")
 
 _STATIC_RULES: list[tuple[str, str, re.Pattern[str]]] = [
     ("hardcoded_secret", "high", re.compile(r"(AIza[0-9A-Za-z_-]{20,}|ghp_[0-9A-Za-z]{20,}|sk-[0-9A-Za-z]{20,}|AKIA[0-9A-Z]{16})")),
+    ("code_injection_risk", "high", re.compile(r"(\beval\s*\(|\bexec\s*\(|dangerouslySetInnerHTML|\binnerHTML\s*=)")),
+    ("command_injection_risk", "high", re.compile(r"(subprocess\.[A-Za-z_]+\([^)]*shell\s*=\s*True|\bos\.system\s*\()")),
+    ("tls_verification_disabled", "high", re.compile(r"(\bverify\s*=\s*False\b|InsecureSkipVerify\s*:\s*true)")),
+    ("sql_string_interpolation", "high", re.compile(r"(execute\(\s*f[\"'][^\"']*(?:SELECT|INSERT|UPDATE|DELETE)\b|fmt\.Sprintf\([^)]*(?:SELECT|INSERT|UPDATE|DELETE)\b)", re.IGNORECASE)),
+    ("go_command_exec", "medium", re.compile(r"\bexec\.Command\s*\(")),
+    ("go_panic_call", "medium", re.compile(r"\bpanic\s*\(")),
+    ("wildcard_cors", "medium", re.compile(r"allow_origins\s*=\s*\[\s*[\"']\*[\"']\s*\]")),
     ("bare_except", "medium", re.compile(r"^\s*except\s*:\s*(pass)?\s*$", re.MULTILINE)),
+    ("swallowed_exception", "medium", re.compile(r"^\s*except\s+Exception(?:\s+as\s+\w+)?\s*:\s*\n\s*pass\s*$", re.MULTILINE)),
     ("debug_leftover", "low", re.compile(r"\b(debugger|console\.log\()\b")),
-    ("todo_fixme", "low", re.compile(r"\b(FIXME|XXX|HACK)\b")),
+    ("todo_fixme", "low", re.compile(r"\b(FIXME|XXX|HACK|TODO)\b")),
 ]
 
 
@@ -98,6 +108,16 @@ class StaticPreFilter:
                             symbols.append(f"L{node.lineno}:{node.name}")
                 except SyntaxError:
                     symbols.append("SyntaxError")
+            elif path.endswith(".go"):
+                for idx, line in enumerate(content.splitlines(), start=1):
+                    match = re.match(
+                        r"^\s*(?:func\s+(?:\([^)]*\)\s*)?([A-Za-z0-9_]+)|type\s+([A-Za-z0-9_]+)\s+(?:struct|interface))",
+                        line,
+                    )
+                    if match:
+                        sym = match.group(1) or match.group(2)
+                        if sym:
+                            symbols.append(f"L{idx}:{sym}")
             else:
                 for idx, line in enumerate(content.splitlines(), start=1):
                     match = re.match(

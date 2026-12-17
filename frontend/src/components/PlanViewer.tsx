@@ -13,16 +13,25 @@ import {
   Activity,
   Loader2,
   ArrowDown,
+  Download,
+  ShieldCheck,
+  AlertTriangle,
 } from 'lucide-react';
 import type { StandardPlan, Task } from '../types';
+import { api } from '../api/client';
 import { useLanguage } from '../context/LanguageContext';
+import { CriticalAnalysisPanels } from './CriticalAnalysisPanels';
 
 interface PlanViewerProps {
   plan: StandardPlan | null | undefined;
   task: Task | undefined;
   isLoading: boolean;
   onGeneratePlan: () => void;
-  onDecide: (decision: 'approve' | 'revise' | 'reject', selectedOption?: string, notes?: string) => void;
+  onDecide: (
+    decision: 'approve' | 'revise' | 'reject' | 'complete_analysis',
+    selectedOption?: string,
+    notes?: string
+  ) => void;
   isDecideLoading: boolean;
   isGenerateLoading: boolean;
   onApproveProposed?: () => void;
@@ -46,6 +55,28 @@ export const PlanViewer: React.FC<PlanViewerProps> = ({
   const [selectedOptionId, setSelectedOptionId] = useState<string>('B');
   const [showRevisionModal, setShowRevisionModal] = useState(false);
   const [revisionNotes, setRevisionNotes] = useState('');
+  const [isExporting, setIsExporting] = useState(false);
+
+  const handleExportMarkdown = async () => {
+    if (!task) return;
+    setIsExporting(true);
+    try {
+      const exported = await api.exportPlan(task.id);
+      const blob = new Blob([exported.markdown], { type: 'text/markdown;charset=utf-8' });
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = exported.filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+    } catch {
+      // Non-blocking fallback
+    } finally {
+      setIsExporting(false);
+    }
+  };
 
   useEffect(() => {
     if (!plan) return;
@@ -160,8 +191,11 @@ export const PlanViewer: React.FC<PlanViewerProps> = ({
     );
   }
 
+  const isAnalysisOnly = task.execution_mode === 'analysis_only';
+  const isAnalysisCompleted = task.status === 'analysis_completed';
   const isApproved =
     task.status === 'approved' ||
+    task.status === 'analysis_completed' ||
     task.status === 'patch_ready' ||
     task.status === 'pr_created' ||
     task.status === 'merged_deploying' ||
@@ -172,6 +206,25 @@ export const PlanViewer: React.FC<PlanViewerProps> = ({
 
   return (
     <div className="space-y-4">
+      {plan.is_fallback && (
+        <div className="bg-amber-50 border border-amber-300 rounded-xl p-4 flex items-start gap-3 shadow-xs">
+          <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+          <div className="space-y-1 min-w-0">
+            <p className="text-xs font-bold text-amber-950">
+              {t.criticalAnalysis.fallbackBannerTitle}
+            </p>
+            <p className="text-xs text-amber-800 leading-relaxed">
+              {t.criticalAnalysis.fallbackBannerDesc}
+            </p>
+            {plan.fallback_reason && (
+              <p className="text-[11px] font-mono text-amber-900/80 bg-amber-100/70 border border-amber-200 rounded px-2 py-1 break-words">
+                {plan.fallback_reason}
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Top Header Card: Summary & Scope */}
       <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-xs space-y-3">
         <div className="flex items-center justify-between flex-wrap gap-2">
@@ -182,10 +235,45 @@ export const PlanViewer: React.FC<PlanViewerProps> = ({
             </h3>
           </div>
           <div className="flex items-center gap-2 flex-wrap">
+            {isAnalysisOnly && (
+              <span className="inline-flex items-center gap-1 text-[11px] font-mono px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">
+                <ShieldCheck className="w-3 h-3" />
+                {t.criticalAnalysis.readOnlyBadge}
+              </span>
+            )}
+            {(plan.total_tokens ?? 0) > 0 && (
+              <span
+                title={format(t.criticalAnalysis.tokenUsageTooltip, {
+                  model: plan.model_used || '-',
+                  prompt: (plan.prompt_tokens ?? 0).toLocaleString(),
+                  completion: (plan.completion_tokens ?? 0).toLocaleString(),
+                })}
+                className="inline-flex items-center gap-1 text-[11px] font-mono px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-semibold"
+              >
+                <Activity className="w-3 h-3 text-amber-600" />
+                {format(t.criticalAnalysis.tokenUsageBadge, {
+                  tokens: (plan.total_tokens ?? 0).toLocaleString(),
+                })}
+              </span>
+            )}
             <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 font-semibold">
               {format(t.planViewer.teamRecommendation, { option: plan.recommendation })}
             </span>
-            {isApproved && (
+            <button
+              type="button"
+              onClick={handleExportMarkdown}
+              disabled={isExporting}
+              className="inline-flex items-center gap-1 text-[11px] font-mono px-2.5 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 font-semibold transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <Download className="w-3 h-3" />
+              <span>{isExporting ? t.criticalAnalysis.exportingBtn : t.criticalAnalysis.exportMarkdownBtn}</span>
+            </button>
+            {isAnalysisCompleted && (
+              <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-emerald-600 text-white font-bold">
+                {t.criticalAnalysis.analysisCompletedBadge}
+              </span>
+            )}
+            {isApproved && !isAnalysisCompleted && (
               <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold">
                 {format(t.planViewer.approvedBadge, {
                   option: plan.selected_option || selectedOptionId,
@@ -412,6 +500,9 @@ export const PlanViewer: React.FC<PlanViewerProps> = ({
         </div>
       </div>
 
+      {/* Mode 1: Critical Thinking Partner 5 Pillars */}
+      <CriticalAnalysisPanels plan={plan} />
+
       {/* Decision Gate Actions Bar */}
       {!isApproved && !isRejected && (
         <div className="bg-slate-900 text-white rounded-xl p-4 shadow-md space-y-2">
@@ -430,22 +521,37 @@ export const PlanViewer: React.FC<PlanViewerProps> = ({
             </div>
 
             <div className="flex items-center gap-2 flex-wrap">
-              <button
-                onClick={() => onDecide('approve', selectedOptionId)}
-                disabled={isDecideLoading}
-                className="inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white px-3.5 py-2 rounded-lg text-xs font-bold shadow-xs transition-all cursor-pointer disabled:opacity-50"
-              >
-                {isDecideLoading ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Check className="w-3.5 h-3.5" />
-                )}
-                <span>
-                  {isDecideLoading
-                    ? format(t.planViewer.approvingAndBuildingBtn, { option: selectedOptionId })
-                    : format(t.planViewer.approveAndBuildBtn, { option: selectedOptionId })}
-                </span>
-              </button>
+              {isAnalysisOnly ? (
+                <button
+                  onClick={() => onDecide('complete_analysis', selectedOptionId)}
+                  disabled={isDecideLoading}
+                  className="inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white px-3.5 py-2 rounded-lg text-xs font-bold shadow-xs transition-all cursor-pointer disabled:opacity-50"
+                >
+                  {isDecideLoading ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                  )}
+                  <span>{t.criticalAnalysis.completeAnalysisBtn}</span>
+                </button>
+              ) : (
+                <button
+                  onClick={() => onDecide('approve', selectedOptionId)}
+                  disabled={isDecideLoading}
+                  className="inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white px-3.5 py-2 rounded-lg text-xs font-bold shadow-xs transition-all cursor-pointer disabled:opacity-50"
+                >
+                  {isDecideLoading ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Check className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {isDecideLoading
+                      ? format(t.planViewer.approvingAndBuildingBtn, { option: selectedOptionId })
+                      : format(t.planViewer.approveAndBuildBtn, { option: selectedOptionId })}
+                  </span>
+                </button>
+              )}
 
               <button
                 onClick={() => setShowRevisionModal(true)}

@@ -184,6 +184,7 @@ function DashboardContent() {
     decidePlanMutation,
     scanProjectMutation,
     createProjectMutation,
+    updateProjectMutation,
     approveProposedMutation,
     rejectProposedMutation,
   } = useDashboardMutations({
@@ -214,11 +215,15 @@ function DashboardContent() {
         projects={projects}
         selectedProjectId={selectedProjectId}
         onProjectChange={setSelectedProjectId}
-        onScanProject={(pid) => scanProjectMutation.mutate(pid)}
+        onScanProject={(pid, force = false) => scanProjectMutation.mutate({ projectId: pid, force })}
         isScanningProject={scanProjectMutation.isPending}
         onCreateProject={async (payload) => {
           await createProjectMutation.mutateAsync(payload);
         }}
+        onUpdateProjectAutonomy={(projectId, autonomyLevel) =>
+          updateProjectMutation.mutate({ projectId, autonomy_level: autonomyLevel })
+        }
+        isUpdatingProjectAutonomy={updateProjectMutation.isPending}
         isMobileOpen={isMobileSidebarOpen}
         onMobileClose={() => setIsMobileSidebarOpen(false)}
       />

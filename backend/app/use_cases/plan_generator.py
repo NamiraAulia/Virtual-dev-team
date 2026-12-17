@@ -22,8 +22,20 @@ from typing import TYPE_CHECKING, Any, Optional
 from google import genai
 from google.genai import types
 
-from app.domain.plan import ImpactAssessment, PlanOption, StandardPlan
-from app.domain.task import TaskRecord, TaskStatus
+from app.domain.plan import (
+    BlastRadiusItem,
+    BusinessFlowStep,
+    CriticalQuestion,
+    DecisionCriterion,
+    DecisionMatrix,
+    DecisionMatrixRow,
+    GapAnalysisItem,
+    ImpactAssessment,
+    PlanOption,
+    StandardPlan,
+    compute_decision_matrix,
+)
+from app.domain.task import AnalysisType, ExecutionMode, TaskRecord, TaskStatus
 from app.domain.task_log import TaskLogEntry
 from app.infrastructure.ai.gemini_engine import GeminiEngine, TokenMetrics
 from app.infrastructure.ai.openrouter_engine import call_openai_compatible_chat
@@ -104,9 +116,71 @@ Output MUST be a single, valid JSON object matching this exact schema:
   ],
   "questions_for_owner": [
     "Should we fallback to default placeholder or raise a custom 404?"
-  ]
+  ],
+  "critical_questions": [
+    {
+      "category": "business_rule",
+      "question": "Specific critical question to ask user/PM before saying yes",
+      "why_it_matters": "Why answering this prevents rework or wrong assumptions",
+      "if_ignored_risk": "What breaks or causes conflict if skipped"
+    }
+  ],
+  "business_process_flow": [
+    {
+      "step_number": 1,
+      "actor": "User / System / Admin",
+      "action": "Plain-language business step grounded in repository code",
+      "data_touched": "Table / API / State affected",
+      "code_ref": "path/to/file.py:42"
+    }
+  ],
+  "blast_radius": [
+    {
+      "component": "Affected module, screen, API, or DB table",
+      "impact_type": "business_logic",
+      "severity": "high",
+      "reason": "Why this downstream component could break or change behavior",
+      "code_ref": "path/to/file.py:42"
+    }
+  ],
+  "gap_analysis": [
+    {
+      "area": "Feature or architectural area",
+      "current_state": "As-Is state observed in repository",
+      "target_state": "To-Be state required by stakeholder",
+      "gap_description": "Concrete missing capability or mismatch",
+      "severity": "high",
+      "effort": "Medium",
+      "evidence": "path/to/file.py:42"
+    }
+  ],
+  "decision_matrix": {
+    "criteria": [
+      {"name": "Speed / Low Effort", "weight": 3},
+      {"name": "Low Regression Risk", "weight": 5},
+      {"name": "Maintainability", "weight": 4},
+      {"name": "Scalability", "weight": 3},
+      {"name": "Security & Data Safety", "weight": 5}
+    ],
+    "rows": [
+      {"option_id": "A", "scores": {"Speed / Low Effort": 5, "Low Regression Risk": 3, "Maintainability": 2, "Scalability": 2, "Security & Data Safety": 3}, "pros": "Fast", "cons": "Tech debt"},
+      {"option_id": "B", "scores": {"Speed / Low Effort": 4, "Low Regression Risk": 5, "Maintainability": 4, "Scalability": 4, "Security & Data Safety": 5}, "pros": "Balanced", "cons": "Moderate effort"},
+      {"option_id": "C", "scores": {"Speed / Low Effort": 2, "Low Regression Risk": 3, "Maintainability": 5, "Scalability": 5, "Security & Data Safety": 5}, "pros": "Future-proof", "cons": "High effort"}
+    ]
+  }
 }
 ```
+"""
+
+
+CRITICAL_ANALYSIS_DIRECTIVE = """
+CRITICAL THINKING PARTNER MODE (MANDATORY):
+Act as a sharp Senior Staff Engineer + Product Manager + QA Lead helping the developer think critically BEFORE saying "yes" to a stakeholder request.
+1. `critical_questions`: Provide 4-6 sharp, non-obvious "Devil's Advocate" questions across categories (`business_rule`, `edge_case`, `data_migration`, `security_access`, `ux_fallback`). Each MUST explain `why_it_matters` and `if_ignored_risk`.
+2. `business_process_flow`: Map 3-6 sequential steps of how the current business process actually works in the codebase, in plain human business language, citing real `file:line` in `code_ref`.
+3. `blast_radius`: Identify 3-5 downstream components (`ui`, `api`, `database`, `business_logic`, `auth`) that could suffer ripple effects if this change is made.
+4. `gap_analysis`: Compare As-Is (current codebase with `evidence` file path) vs To-Be (requested feature/target) with `severity` (`critical`/`high`/`medium`/`low`) and `effort`.
+5. `decision_matrix`: Score Options A, B, and C (integer 1-5) against 4-5 weighted criteria (weight 1-5). Backend Python will compute exact weighted totals deterministically.
 """
 
 
@@ -147,36 +221,114 @@ class PlanGeneratorUseCase:
 
         prefetched = await asyncio.to_thread(github.prefetch_relevant_files, f"{task.title}\n{task.description}")
         if prefetched:
-            for p, c in prefetched.items():
-                context_blocks.append(f"--- [File: {p}] ---\n{c}\n--- [End {p}] ---")
+            for p, c in list(prefetched.items())[:4]:
+                context_blocks.append(f"--- [File: {p}] ---\n{c[:3500]}\n--- [End {p}] ---")
 
-        # Shallow repository tree discovery so Gemini always knows real file paths
-        repo_files: list[str] = list(prefetched.keys()) if prefetched else []
+        # Multi-level repository tree discovery so single-turn & tool-calling models see real source files
+        code_extensions = (".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".java", ".rb", ".rs", ".sql", ".vue", ".svelte")
+        skip_dirs = {
+            "node_modules", "venv", ".venv", ".git", "dist", "build",
+            "__pycache__", ".next", ".pytest_cache", "coverage", "tests", "__tests__",
+        }
+        priority_dirs = {
+            "src", "app", "backend", "frontend", "api", "use_cases", "infrastructure",
+            "domain", "components", "hooks", "pages", "services", "database", "lib", "packages",
+        }
+        discovered_code_files: list[str] = [
+            f for f in (prefetched.keys() if prefetched else []) if f.endswith(code_extensions)
+        ]
+        discovered_other_files: list[str] = [
+            f for f in (prefetched.keys() if prefetched else []) if not f.endswith(code_extensions)
+        ]
         try:
-            root_entries = await asyncio.to_thread(github.list_directory, "")
-            if isinstance(root_entries, list):
-                tree_lines: list[str] = []
-                for item in root_entries:
+            tree_lines: list[str] = []
+            queue: list[tuple[str, int]] = [("", 0)]
+            visited_dirs: set[str] = set()
+            dir_calls = 0
+            max_dir_calls = 12
+
+            while queue and dir_calls < max_dir_calls:
+                current_dir, depth = queue.pop(0)
+                if current_dir in visited_dirs:
+                    continue
+                visited_dirs.add(current_dir)
+                dir_calls += 1
+                entries = await asyncio.to_thread(github.list_directory, current_dir)
+                if not isinstance(entries, list):
+                    continue
+                indent = "  " * depth
+                for item in entries[:30]:
                     if not isinstance(item, dict):
                         continue
                     item_path = item.get("path") or item.get("name") or ""
+                    item_name = item.get("name") or item_path.rsplit("/", 1)[-1]
                     item_type = item.get("type", "file")
-                    if item_path:
-                        tree_lines.append(f"- {item_path} ({item_type})")
-                        if item_type == "file" and item_path not in repo_files:
-                            repo_files.append(item_path)
-                        elif item_type == "dir" and item_path in ("src", "app", "backend", "frontend"):
-                            sub_entries = await asyncio.to_thread(github.list_directory, item_path)
-                            if isinstance(sub_entries, list):
-                                for sub in sub_entries[:20]:
-                                    if isinstance(sub, dict) and sub.get("path"):
-                                        tree_lines.append(f"  - {sub['path']} ({sub.get('type', 'file')})")
-                                        if sub.get("type") == "file" and sub["path"] not in repo_files:
-                                            repo_files.append(sub["path"])
-                if tree_lines:
-                    context_blocks.append("--- [Repository File Tree] ---\n" + "\n".join(tree_lines[:60]) + "\n--- [End File Tree] ---")
+                    if not item_path:
+                        continue
+                    tree_lines.append(f"{indent}- {item_path} ({item_type})")
+                    if item_type == "file":
+                        if item_path.endswith(code_extensions):
+                            if item_path not in discovered_code_files:
+                                discovered_code_files.append(item_path)
+                        elif item_path not in discovered_other_files:
+                            discovered_other_files.append(item_path)
+                    elif item_type == "dir" and depth < 3 and item_name not in skip_dirs:
+                        if depth == 0 or item_name in priority_dirs or depth < 2:
+                            queue.append((item_path, depth + 1))
+
+            if tree_lines:
+                context_blocks.append("--- [Repository File Tree] ---\n" + "\n".join(tree_lines[:90]) + "\n--- [End File Tree] ---")
         except Exception as tree_err:
-            logger.debug("PlanGenerator: Shallow tree listing skipped: %s", tree_err)
+            logger.debug("PlanGenerator: Multi-level tree listing skipped: %s", tree_err)
+
+        # If no explicit files were pre-fetched, fetch up to 3 relevant code files via keyword search or key entrypoints
+        if not prefetched and discovered_code_files:
+            candidate_paths: list[str] = []
+            try:
+                raw_tokens = re.findall(r"[a-zA-Z_][a-zA-Z0-9_]{3,}", f"{task.title} {task.description}")
+                stopwords = {
+                    "hasil", "analisis", "hilang", "setelah", "halaman", "tidak", "dengan", "untuk",
+                    "pada", "yang", "dari", "akan", "bisa", "saat", "sudah", "muncul", "malah",
+                    "that", "this", "with", "from", "when", "after", "page", "error", "issue", "task",
+                }
+                keywords = []
+                for tok in raw_tokens:
+                    low = tok.lower()
+                    if low not in stopwords and low not in keywords:
+                        keywords.append(low)
+                for kw in keywords[:2]:
+                    matches = await asyncio.to_thread(github.search_code, kw)
+                    if isinstance(matches, list):
+                        for m in matches[:2]:
+                            fp = m.get("path") if isinstance(m, dict) else None
+                            if fp and fp.endswith(code_extensions) and fp not in candidate_paths:
+                                candidate_paths.append(fp)
+            except Exception as search_err:
+                logger.debug("PlanGenerator: Keyword pre-fetch skipped: %s", search_err)
+
+            for fallback_fp in discovered_code_files:
+                if len(candidate_paths) >= 3:
+                    break
+                if fallback_fp not in candidate_paths:
+                    candidate_paths.append(fallback_fp)
+
+            for fp in candidate_paths[:3]:
+                try:
+                    file_res = await asyncio.to_thread(github.read_file, fp, 1, 140)
+                    content = file_res.get("content") if isinstance(file_res, dict) else None
+                    if content and not file_res.get("error"):
+                        context_blocks.append(f"--- [File: {fp}] ---\n{str(content)[:3500]}\n--- [End {fp}] ---")
+                        if fp not in discovered_code_files:
+                            discovered_code_files.insert(0, fp)
+                except Exception:
+                    continue
+
+        # Prioritize real code files over dotfiles/docs (e.g. .gitignore, AGENTS.md, README.md)
+        repo_files: list[str] = discovered_code_files + [
+            f for f in discovered_other_files if not f.startswith(".") and f not in ("AGENTS.md", "README.md")
+        ]
+        if not repo_files:
+            repo_files = discovered_other_files
 
         context_str = "\n\n".join(context_blocks)
         lang_directive = (
@@ -199,10 +351,23 @@ class PlanGeneratorUseCase:
         def search_code(query: str) -> list[dict]:
             return github.search_code(query=query)
 
+        analysis_type = getattr(task, "analysis_type", AnalysisType.BUG_RCA)
+        execution_mode = getattr(task, "execution_mode", ExecutionMode.PLAN_THEN_PATCH)
+        is_critical_mode = (
+            execution_mode == ExecutionMode.ANALYSIS_ONLY
+            or analysis_type in (
+                AnalysisType.FEATURE_ANALYSIS,
+                AnalysisType.GAP_ANALYSIS,
+                AnalysisType.CODEBASE_ONBOARDING,
+            )
+        )
+        mode_directive = CRITICAL_ANALYSIS_DIRECTIVE if is_critical_mode else ""
+        full_system_instruction = PLAN_SYSTEM_INSTRUCTION + mode_directive + lang_directive
+
         tools = [list_directory, read_file, search_code]
         config = types.GenerateContentConfig(
             temperature=0.0,
-            system_instruction=PLAN_SYSTEM_INSTRUCTION + lang_directive,
+            system_instruction=full_system_instruction,
             tools=tools,
         )
 
@@ -217,6 +382,12 @@ class PlanGeneratorUseCase:
                 f"{memory_lines}\n"
             )
 
+        business_ctx = getattr(task, "business_context", None)
+        business_section = (
+            f"\n\nStakeholder / Business Requirement Context:\n{business_ctx}\n"
+            if business_ctx and business_ctx.strip()
+            else ""
+        )
         feedback_section = (
             f"\n\nOwner Revision Feedback (MUST be addressed in the revised plan):\n{feedback}\n"
             if feedback
@@ -224,10 +395,13 @@ class PlanGeneratorUseCase:
         )
         user_content = (
             f"Repository: {task.repo_full_name}\n"
+            f"Execution Mode: {execution_mode.value}\n"
+            f"Analysis Focus: {analysis_type.value}\n"
             f"Task Title: {task.title}\n"
-            f"Task Description:\n{task.description}\n\n"
+            f"Task Description:\n{task.description}\n"
+            f"{business_section}\n"
             f"{context_str}{memory_section}{feedback_section}\n\n"
-            "Silakan formulasikan Standard Plan 7-elemen (Opsi A, B, C) untuk masalah ini."
+            "Silakan formulasikan Standard Plan lengkap (Opsi A, B, C, Pertanyaan Kritis, Alur Bisnis, Blast Radius, Gap Analysis, dan Decision Matrix) untuk permintaan ini."
         )
 
         contents = [types.Content(role="user", parts=[types.Part.from_text(text=user_content)])]
@@ -275,6 +449,20 @@ class PlanGeneratorUseCase:
             or target_model == compat_default_model
         )
 
+        token_usage: dict[str, int] = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+        plan_model_used: str | None = None
+
+        def _record_gemini_usage(resp: Any) -> None:
+            usage = getattr(resp, "usage_metadata", None)
+            if not usage:
+                return
+            p_tok = int(getattr(usage, "prompt_token_count", 0) or 0)
+            c_tok = int(getattr(usage, "candidates_token_count", 0) or 0)
+            t_tok = int(getattr(usage, "total_token_count", 0) or (p_tok + c_tok))
+            token_usage["prompt_tokens"] += p_tok
+            token_usage["completion_tokens"] += c_tok
+            token_usage["total_tokens"] += t_tok
+
         try:
             if is_compat_target:
                 if not compat_key:
@@ -284,13 +472,15 @@ class PlanGeneratorUseCase:
                     if target_model.startswith("freepi/")
                     else target_model
                 )
+                plan_model_used = resolved_compat_model
                 final_text = await call_openai_compatible_chat(
                     api_key=compat_key,
                     base_url=compat_base_url,
                     model=resolved_compat_model,
-                    system_instruction=PLAN_SYSTEM_INSTRUCTION + lang_directive,
+                    system_instruction=full_system_instruction,
                     user_prompt=user_content,
                     temperature=0.0,
+                    usage_out=token_usage,
                 )
             else:
                 client = genai.Client(api_key=settings.google_generative_ai_api_key)
@@ -303,6 +493,8 @@ class PlanGeneratorUseCase:
                         contents=contents,
                         config=config,
                     )
+                    plan_model_used = active_model
+                    _record_gemini_usage(response)
 
                     if not response.candidates or not response.candidates[0].content:
                         break
@@ -348,37 +540,101 @@ class PlanGeneratorUseCase:
                         client=client,
                         preferred_model=active_model,
                         contents=contents + [types.Content(role="user", parts=[types.Part.from_text(text="Formulasikan JSON Standard Plan sekarang.")])],
-                        config=types.GenerateContentConfig(temperature=0.0, system_instruction=PLAN_SYSTEM_INSTRUCTION + lang_directive),
+                        config=types.GenerateContentConfig(temperature=0.0, system_instruction=full_system_instruction),
                     )
+                    plan_model_used = active_model
+                    _record_gemini_usage(synth_resp)
                     final_text = synth_resp.text or ""
 
             plan_dict = self._parse_json_plan(final_text, task.id)
             plan = StandardPlan(**plan_dict)
+            if plan.decision_matrix is not None:
+                plan.decision_matrix = compute_decision_matrix(plan.decision_matrix)
         except Exception as e:
             plan = None
-            if not is_compat_target and compat_key:
+            secondary_err: Exception | None = None
+            if is_compat_target and getattr(settings, "google_generative_ai_api_key", None):
+                try:
+                    logger.info("PlanGenerator: Falling back from OpenAI-compatible '%s' to Gemini", target_model)
+                    fallback_client = genai.Client(api_key=settings.google_generative_ai_api_key)
+                    synth_resp, fallback_model_used = await asyncio.wait_for(
+                        self._call_gemini_with_fallback(
+                            client=fallback_client,
+                            preferred_model="gemini-flash-latest",
+                            contents=contents,
+                            config=types.GenerateContentConfig(temperature=0.0, system_instruction=full_system_instruction),
+                        ),
+                        timeout=45.0,
+                    )
+                    plan_model_used = fallback_model_used
+                    _record_gemini_usage(synth_resp)
+                    plan = StandardPlan(**self._parse_json_plan(synth_resp.text or "", task.id))
+                    if plan.decision_matrix is not None:
+                        plan.decision_matrix = compute_decision_matrix(plan.decision_matrix)
+                except Exception as gemini_err:
+                    secondary_err = gemini_err
+                    logger.warning("Gemini plan fallback after OpenAI-compatible failure also failed: %s", gemini_err)
+            elif not is_compat_target and compat_key:
                 try:
                     logger.info("PlanGenerator: Falling back from Gemini to OpenAI-compatible '%s'", compat_default_model)
                     compat_text = await call_openai_compatible_chat(
                         api_key=compat_key,
                         base_url=compat_base_url,
                         model=compat_default_model,
-                        system_instruction=PLAN_SYSTEM_INSTRUCTION + lang_directive,
+                        system_instruction=full_system_instruction,
                         user_prompt=user_content,
                         temperature=0.0,
+                        usage_out=token_usage,
                     )
+                    plan_model_used = compat_default_model
                     plan = StandardPlan(**self._parse_json_plan(compat_text, task.id))
+                    if plan.decision_matrix is not None:
+                        plan.decision_matrix = compute_decision_matrix(plan.decision_matrix)
                 except Exception as compat_err:
+                    secondary_err = compat_err
                     logger.warning("OpenAI-compatible plan fallback also failed: %s", compat_err)
 
             if plan is None:
-                logger.warning("AI Plan generation unavailable or failed (%s). Activating deterministic architectural plan fallback.", e)
+                diag_reason = f"Primary ({target_model}): {str(e)[:180]}"
+                if secondary_err is not None:
+                    diag_reason += f" | Secondary fallback: {str(secondary_err)[:180]}"
+                logger.warning("AI Plan generation unavailable or failed (%s). Activating deterministic architectural plan fallback.", diag_reason)
                 await _emit_log(
                     "gemini_fallback",
-                    {"error": str(e)[:200]},
-                    f"AI Plan generation failed ({str(e)[:200]}). Activated fallback plan.",
+                    {"error": diag_reason[:350]},
+                    f"AI Plan generation failed ({diag_reason[:350]}). Activated fallback plan.",
                 )
-                plan = self._generate_contextual_fallback_plan(task, language, repo_files=repo_files)
+                plan = self._generate_contextual_fallback_plan(
+                    task,
+                    language,
+                    repo_files=repo_files,
+                    fallback_reason=diag_reason,
+                )
+
+        # Attach token usage & model metadata to plan and emit KPI-compatible metric log
+        plan.prompt_tokens = token_usage["prompt_tokens"]
+        plan.completion_tokens = token_usage["completion_tokens"]
+        plan.total_tokens = token_usage["total_tokens"]
+        if plan_model_used and not plan.is_fallback:
+            plan.model_used = plan_model_used
+
+        if plan.total_tokens > 0:
+            await _emit_log(
+                "token_usage_metrics",
+                {
+                    "phase": "plan_generation",
+                    "model": plan.model_used or target_model,
+                    "prompt_tokens": plan.prompt_tokens,
+                    "completion_tokens": plan.completion_tokens,
+                    "total_tokens": plan.total_tokens,
+                },
+                (
+                    f"Model: {plan.model_used or target_model} | "
+                    f"Prompt Tokens: {plan.prompt_tokens}, "
+                    f"Completion Tokens: {plan.completion_tokens}, "
+                    f"Total Tokens: {plan.total_tokens}"
+                ),
+            )
 
         # Save to database
         db.save_plan(plan)
@@ -450,6 +706,7 @@ class PlanGeneratorUseCase:
         task: TaskRecord,
         language: str = "id",
         repo_files: list[str] | None = None,
+        fallback_reason: str | None = None,
     ) -> StandardPlan:
         """Generate high-quality contextual 7-element StandardPlan when LLM API is offline or key is invalid."""
         discovered = [f for f in (repo_files or []) if f]
@@ -525,7 +782,9 @@ class PlanGeneratorUseCase:
                 questions_for_owner=[
                     "Apakah Anda lebih menyukai Opsi B (langsung terapkan ukuran yang ramah) atau Opsi C (pengguna bisa memilih ukuran font sendiri di pengaturan)?",
                     "Apakah warna kontras teks nominal ingin diubah menjadi warna gelap pekat (#0f172a) untuk keterbacaan maksimal?"
-                ]
+                ],
+                is_fallback=True,
+                fallback_reason=fallback_reason,
             )
 
         # Generic repo-aware architectural fallback
@@ -575,70 +834,152 @@ class PlanGeneratorUseCase:
                 )
             ],
             impact=ImpactAssessment(
-                functionality="Meningkatkan kestabilan dan kemudahan penggunaan modul kasir.",
-                data_integrity="Aman, tidak merusak data transaksi.",
-                performance="Optimal tanpa degradasi performa.",
-                security="Mematuhi standar keamanan aplikasi."
+                functionality="Meningkatkan kestabilan fungsionalitas inti sesuai kebutuhan tugas.",
+                data_integrity="Aman, menjaga konsistensi state dan penyimpanan data.",
+                performance="Optimal tanpa degradasi performa signifikan.",
+                security="Mematuhi standar keamanan dan sanitasi aplikasi."
             ),
             recommendation="Option B",
             recommendation_reason="Solusi seimbang antara kecepatan pengerjaan dan ketahanan kode jangka panjang.",
             test_suggestions=["Uji fungsionalitas utama", "Uji regresi pada komponen terkait"],
-            questions_for_owner=["Apakah ada dependensi pihak ketiga tambahan yang perlu diperhatikan?"]
+            questions_for_owner=["Apakah ada dependensi pihak ketiga tambahan yang perlu diperhatikan?"],
+            critical_questions=[
+                CriticalQuestion(
+                    category="business_rule",
+                    question="Apakah perubahan ini berlaku untuk semua pengguna/role atau hanya segmen tertentu?",
+                    why_it_matters="Menghindari perubahan perilaku pada alur pengguna lain yang tidak diminta.",
+                    if_ignored_risk="Fitur eksisting bisa berubah bagi seluruh user dan memicu komplain operasional.",
+                ),
+                CriticalQuestion(
+                    category="edge_case",
+                    question="Bagaimana perilaku sistem jika data input kosong, duplikat, atau transaksi dibatalkan di tengah jalan?",
+                    why_it_matters="Menentukan batas validasi dan fallback sebelum menulis kode.",
+                    if_ignored_risk="Error runtime di produksi atau data tidak konsisten.",
+                ),
+                CriticalQuestion(
+                    category="data_migration",
+                    question="Apakah data lama di database perlu dimigrasi atau tetap kompatibel dengan skema sekarang?",
+                    why_it_matters="Perubahan skema tanpa strategi migrasi bisa memutus riwayat transaksi lama.",
+                    if_ignored_risk="Downtime atau kegagalan membaca data historis.",
+                ),
+            ],
+            business_process_flow=[
+                BusinessFlowStep(
+                    step_number=1,
+                    actor="Pengguna / Stakeholder",
+                    action=f"Memicu alur utama terkait '{task.title}'.",
+                    data_touched="Input permintaan & state antarmuka",
+                    code_ref=primary_file,
+                ),
+                BusinessFlowStep(
+                    step_number=2,
+                    actor="Aplikasi / Service Layer",
+                    action="Memproses validasi aturan bisnis dan menyinkronkan data.",
+                    data_touched="Logika bisnis & penyimpanan data",
+                    code_ref=secondary_file,
+                ),
+            ],
+            blast_radius=[
+                BlastRadiusItem(
+                    component=primary_file,
+                    impact_type="business_logic",
+                    severity="high",
+                    reason="Titik masuk utama perubahan yang berpotensi memengaruhi alur pengguna terkait.",
+                    code_ref=primary_file,
+                ),
+                BlastRadiusItem(
+                    component=secondary_file,
+                    impact_type="api",
+                    severity="medium",
+                    reason="Komponen pendukung yang berinteraksi langsung dengan modul utama.",
+                    code_ref=secondary_file,
+                ),
+            ],
+            gap_analysis=[
+                GapAnalysisItem(
+                    area="Cakupan Fungsional",
+                    current_state=f"Implementasi saat ini pada {primary_file} belum mengakomodasi kebutuhan baru secara penuh.",
+                    target_state=task.description[:140],
+                    gap_description="Diperlukan penyesuaian logika, validasi, dan pengujian regresi.",
+                    severity="high",
+                    effort="Medium",
+                    evidence=primary_file,
+                ),
+            ],
+            decision_matrix=compute_decision_matrix(
+                DecisionMatrix(
+                    criteria=[
+                        DecisionCriterion(name="Kecepatan / Effort", weight=3),
+                        DecisionCriterion(name="Risiko Regresi Rendah", weight=5),
+                        DecisionCriterion(name="Maintainability", weight=4),
+                        DecisionCriterion(name="Keamanan & Data", weight=5),
+                    ],
+                    rows=[
+                        DecisionMatrixRow(
+                            option_id="A",
+                            scores={"Kecepatan / Effort": 5, "Risiko Regresi Rendah": 3, "Maintainability": 2, "Keamanan & Data": 3},
+                            pros="Sangat cepat diterapkan",
+                            cons="Rentan tech debt & cakupan terbatas",
+                        ),
+                        DecisionMatrixRow(
+                            option_id="B",
+                            scores={"Kecepatan / Effort": 4, "Risiko Regresi Rendah": 5, "Maintainability": 4, "Keamanan & Data": 5},
+                            pros="Seimbang, aman, dan terstruktur",
+                            cons="Butuh effort menengah",
+                        ),
+                        DecisionMatrixRow(
+                            option_id="C",
+                            scores={"Kecepatan / Effort": 2, "Risiko Regresi Rendah": 3, "Maintainability": 5, "Keamanan & Data": 5},
+                            pros="Fondasi jangka panjang paling kuat",
+                            cons="Effort tinggi dan blast radius lebih luas",
+                        ),
+                    ],
+                )
+            ),
+            is_fallback=True,
+            fallback_reason=fallback_reason,
         )
 
     def _parse_json_plan(self, text: str, task_id: str) -> dict[str, Any]:
-        """Safely extract JSON object conforming to StandardPlan."""
-        match = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", text)
-        raw = match.group(1).strip() if match else text.strip()
-        brace_match = re.search(r"(\{[\s\S]*\})", raw)
-        if brace_match:
-            raw = brace_match.group(1).strip()
+        """Safely extract JSON object conforming to StandardPlan, stripping reasoning blocks."""
+        # Strip reasoning/thought blocks emitted by models like DeepSeek R1/V4
+        cleaned = re.sub(r"<think>[\s\S]*?</think>", "", text or "", flags=re.IGNORECASE).strip()
 
-        try:
-            data = json.loads(raw)
-        except json.JSONDecodeError:
-            # Resilient fallback plan if AI output formatting failed
-            data = {
-                "problem_summary": "Analisis otomatis masalah dari deskripsi tugas.",
-                "knowns": ["Masalah terdeteksi dari log sistem"],
-                "unknowns": ["Diperlukan validasi manual dari pemilik"],
-                "options": [
-                    {
-                        "id": "A",
-                        "title": "Minimal Hotfix",
-                        "steps": ["Terapkan null-check lokal"],
-                        "affected_files": [],
-                        "estimated_effort": "Low",
-                        "risks": "Penyelesaian sementara",
-                    },
-                    {
-                        "id": "B",
-                        "title": "Standard Recommended Fix",
-                        "steps": ["Perbaiki validasi input dan exception handling"],
-                        "affected_files": [],
-                        "estimated_effort": "Medium",
-                        "risks": "Minimal",
-                    },
-                    {
-                        "id": "C",
-                        "title": "Comprehensive Refactor",
-                        "steps": ["Refactor skema dan penanganan tipe data"],
-                        "affected_files": [],
-                        "estimated_effort": "High",
-                        "risks": "Perubahan lintas modul",
-                    },
-                ],
-                "impact": {
-                    "functionality": "Memperbaiki error runtime",
-                    "data_integrity": "Aman",
-                    "performance": "Netral",
-                    "security": "Penyaringan data terjaga",
-                },
-                "recommendation": "Option B",
-                "recommendation_reason": "Keseimbangan stabilitas dan keamanan.",
-                "test_suggestions": ["Uji skenario input kosong"],
-                "questions_for_owner": ["Apakah perilaku default ingin dikembalikan sebagai fallback?"],
-            }
+        candidates: list[str] = []
+        # Prefer the last fenced JSON block if multiple exist
+        fenced_matches = re.findall(r"```(?:json)?\s*([\s\S]*?)\s*```", cleaned)
+        for m in reversed(fenced_matches):
+            if m.strip():
+                candidates.append(m.strip())
+
+        # Also extract balanced outermost JSON object(s)
+        brace_match = re.search(r"(\{[\s\S]*\})", cleaned)
+        if brace_match:
+            candidates.append(brace_match.group(1).strip())
+        if cleaned:
+            candidates.append(cleaned)
+
+        data: dict[str, Any] | None = None
+        last_err: Exception | None = None
+        for cand in candidates:
+            for attempt_str in (cand, re.sub(r",\s*([}\]])", r"\1", cand)):
+                try:
+                    parsed = json.loads(attempt_str)
+                    if isinstance(parsed, dict) and ("problem_summary" in parsed or "options" in parsed):
+                        data = parsed
+                        break
+                except json.JSONDecodeError as err:
+                    last_err = err
+            if data is not None:
+                break
+
+        if data is None:
+            logger.warning(
+                "PlanGenerator: Failed to parse AI plan JSON (%s). Preview: %s",
+                last_err,
+                cleaned[:240],
+            )
+            raise ValueError(f"AI returned invalid JSON for StandardPlan: {last_err}")
 
         data["task_id"] = task_id
         return data

@@ -4,7 +4,9 @@ Kontrak antarmuka yang tidak boleh dilanggar tanpa sinkronisasi backend, fronten
 
 ## 1. Task State Machine
 Status valid `Task`:
-`proposed` -> `pending` -> `exploring` -> `plan_ready` -> (`approved` | `revised` | `rejected`) -> `patch_ready` -> `pr_created` -> (`merged_deploying` -> (`healed_verified` | `auto_rolled_back`)) / `completed` (atau `failed`).
+`proposed` -> `pending` -> `exploring` -> `plan_ready` -> (`analysis_completed` | `approved` | `revised` | `rejected`) -> `patch_ready` -> `pr_created` -> (`merged_deploying` -> (`healed_verified` | `auto_rolled_back`)) / `completed` (atau `failed`).
+- **Execution Mode (`execution_mode`):** `analysis_only` | `plan_then_patch` (default) | `autonomous`. Task ber-mode `analysis_only` diblokir keras oleh `AutonomousDecisionService` & `PatchGeneratorUseCase` agar tidak pernah memicu patch/PR, dan ditutup bersih ke `analysis_completed` via `decision="complete_analysis"`.
+- **Analysis Focus (`analysis_type`):** `bug_rca` | `feature_analysis` | `gap_analysis` | `codebase_onboarding`, didukung field opsional `business_context`.
 - Aturan transisi: `patch_generator.py` memproses task pada status `pending`, `plan_ready`, atau `approved`, dan menyuntikkan spesifikasi Opsi (`A`/`B`/`C`) yang disetujui dari `StandardPlan`.
 - `POST /api/v1/tasks/{id}/decide` mendukung `auto_generate_patch=true` agar persetujuan rencana langsung memicu sintesis patch terverifikasi (`patch_ready`).
 - `plan_ready` wajib tercapai sebelum eksekusi patch/PR pada alur Plan-First.
@@ -17,13 +19,15 @@ Setiap rencana solusi yang dihasilkan `plan_generator.py` wajib memuat:
 3. **3 Opsi Solusi (Opsi A, Opsi B, Opsi C)** dengan trade-off jelas
 4. Rekomendasi Role (PM, Dev, QA)
 5. Rencana Verifikasi / Testing
+6. **Mode 1 Critical Thinking Partner (opsional, otomatis aktif pada `analysis_only` / `feature_analysis` / `gap_analysis` / `codebase_onboarding`):** `critical_questions`, `business_process_flow`, `blast_radius`, `gap_analysis`, dan `decision_matrix` (skor berbobot dihitung deterministik via `compute_decision_matrix` di Python).
+7. **Transparansi Fallback & Telemetri Token (`StandardPlan`):** menyimpan `is_fallback`, `fallback_reason`, `prompt_tokens`, `completion_tokens`, `total_tokens`, dan `model_used`; setiap generate plan non-zero juga mencatat log `token_usage_metrics` (Gemini `usage_metadata` maupun OpenAI-compatible `usage`) agar otomatis teragregasi di `GET /api/v1/kpi/summary`.
 
 ## 3. API & Webhook Contracts
 - **Prefix:** `/api/v1`
 - **Tasks:**
   - `GET /api/v1/tasks`, `POST /api/v1/tasks`
-  - `GET /api/v1/tasks/{id}/plan`
-  - `POST /api/v1/tasks/{id}/decide` (opsi `A`/`B`/`C` atau feedback revisi)
+  - `GET /api/v1/tasks/{id}/plan`, `GET /api/v1/tasks/{id}/plan/export` (Markdown / ADR)
+  - `POST /api/v1/tasks/{id}/decide` (opsi `A`/`B`/`C`, feedback revisi, atau `complete_analysis` untuk mode `analysis_only`)
   - `POST /api/v1/tasks/{id}/chat` (chat per role)
   - `POST /api/v1/tasks/{id}/meeting` (deliberasi multi-role, maks 3 putaran)
 - **Digest:** `GET /api/v1/digest/morning`, `POST /api/v1/digest/morning/dispatch`, `GET /api/v1/digest/morning/cron`

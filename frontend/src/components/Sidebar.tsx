@@ -16,7 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { useLanguage } from "../context/LanguageContext";
-import type { Project, ProjectCreateInput } from "../types";
+import type { Project, ProjectAutonomyLevel, ProjectCreateInput } from "../types";
 
 export type SidebarTab = "dashboard" | "office" | "team" | "logs" | "prs";
 
@@ -29,9 +29,11 @@ interface SidebarProps {
   projects?: Project[];
   selectedProjectId?: string | null;
   onProjectChange?: (projectId: string | null) => void;
-  onScanProject?: (projectId: string) => void;
+  onScanProject?: (projectId: string, force?: boolean) => void;
   isScanningProject?: boolean;
   onCreateProject?: (payload: ProjectCreateInput) => Promise<void>;
+  onUpdateProjectAutonomy?: (projectId: string, autonomyLevel: ProjectAutonomyLevel) => void;
+  isUpdatingProjectAutonomy?: boolean;
   isMobileOpen?: boolean;
   onMobileClose?: () => void;
 }
@@ -50,6 +52,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onScanProject,
   isScanningProject = false,
   onCreateProject,
+  onUpdateProjectAutonomy,
+  isUpdatingProjectAutonomy = false,
   isMobileOpen = false,
   onMobileClose,
 }) => {
@@ -57,6 +61,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [showAddProject, setShowAddProject] = useState(false);
   const [newProjName, setNewProjName] = useState("");
   const [newProjRepo, setNewProjRepo] = useState("");
+  const [newProjAutonomy, setNewProjAutonomy] = useState<ProjectAutonomyLevel>("pr_only");
   const [isCreatingProj, setIsCreatingProj] = useState(false);
   const [projError, setProjError] = useState<string | null>(null);
 
@@ -94,9 +99,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
       await onCreateProject({
         name: newProjName.trim(),
         repo_full_name: normalizedRepo,
+        autonomy_level: newProjAutonomy,
       });
       setNewProjName("");
       setNewProjRepo("");
+      setNewProjAutonomy("pr_only");
       setShowAddProject(false);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : t.sidebar.errSaveProject;
@@ -227,21 +234,53 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     style={{ width: `${tokenPercent}%` }}
                   />
                 </div>
+                {onUpdateProjectAutonomy && (
+                  <div className="pt-1 space-y-1">
+                    <div className="text-[10px] font-mono text-slate-400">
+                      {t.sidebar.autonomyPolicyLabel}
+                    </div>
+                    <select
+                      value={activeProject.autonomy_level || "pr_only"}
+                      disabled={isUpdatingProjectAutonomy}
+                      onChange={(e) =>
+                        onUpdateProjectAutonomy(
+                          activeProject.id,
+                          e.target.value as ProjectAutonomyLevel
+                        )
+                      }
+                      className="w-full bg-slate-950 border border-slate-800 hover:border-slate-700 rounded-lg px-2 py-1 text-[10px] font-mono text-emerald-300 focus:outline-none focus:border-indigo-500 cursor-pointer disabled:opacity-50"
+                    >
+                      <option value="analysis_only">{t.sidebar.policyAnalysisOnly}</option>
+                      <option value="pr_only">{t.sidebar.policyPrOnly}</option>
+                      <option value="auto_merge">{t.sidebar.policyAutoMerge}</option>
+                    </select>
+                  </div>
+                )}
                 {onScanProject && (
-                  <button
-                    onClick={() => onScanProject(activeProject.id)}
-                    disabled={isScanningProject}
-                    className="w-full mt-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/40 text-indigo-300 text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-50"
-                  >
-                    {isScanningProject ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Radar className="w-3.5 h-3.5" />
-                    )}
-                    <span>
-                      {isScanningProject ? t.sidebar.scanningRepoBtn : t.sidebar.scanRepoBtn}
-                    </span>
-                  </button>
+                  <div className="flex items-center gap-1.5 mt-1">
+                    <button
+                      onClick={() => onScanProject(activeProject.id, false)}
+                      disabled={isScanningProject}
+                      className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/40 text-indigo-300 text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      {isScanningProject ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Radar className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {isScanningProject ? t.sidebar.scanningRepoBtn : t.sidebar.scanRepoBtn}
+                      </span>
+                    </button>
+                    <button
+                      onClick={() => onScanProject(activeProject.id, true)}
+                      disabled={isScanningProject}
+                      title={t.sidebar.forceRescanTooltip}
+                      className="px-2 py-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 border border-slate-700 text-slate-300 text-[10px] font-mono font-semibold transition-colors cursor-pointer disabled:opacity-50 shrink-0"
+                    >
+                      {t.sidebar.forceRescanBtn}
+                    </button>
+                  </div>
                 )}
               </div>
             )}
@@ -265,6 +304,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   placeholder={t.sidebar.repoPlaceholder}
                   className="w-full px-2 py-1 text-[11px] bg-slate-900 border border-slate-700 rounded text-slate-200 focus:outline-none focus:border-indigo-500"
                 />
+                <select
+                  value={newProjAutonomy}
+                  onChange={(e) => setNewProjAutonomy(e.target.value as ProjectAutonomyLevel)}
+                  className="w-full px-2 py-1 text-[10px] font-mono bg-slate-900 border border-slate-700 rounded text-slate-200 focus:outline-none focus:border-indigo-500"
+                >
+                  <option value="analysis_only">{t.sidebar.policyAnalysisOnly}</option>
+                  <option value="pr_only">{t.sidebar.policyPrOnly}</option>
+                  <option value="auto_merge">{t.sidebar.policyAutoMerge}</option>
+                </select>
                 {projError && (
                   <p className="text-[10px] text-rose-400 font-mono leading-tight">
                     {projError}

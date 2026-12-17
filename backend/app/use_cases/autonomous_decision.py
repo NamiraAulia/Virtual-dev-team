@@ -19,7 +19,8 @@ from typing import Optional
 from app.config import Settings
 from app.domain.patch import PatchSet
 from app.domain.plan import StandardPlan
-from app.domain.task import TaskRecord, TaskStatus
+from app.domain.project import ProjectAutonomyLevel, ProjectRecord
+from app.domain.task import ExecutionMode, TaskRecord, TaskStatus
 from app.domain.task_log import TaskLogEntry
 from app.infrastructure.ai.policy_gate import evaluate_plan_risk, resolve_plan_option
 from app.infrastructure.ai.safety_guard import evaluate_plan_safety
@@ -48,6 +49,41 @@ class AutonomousDecisionService:
     ) -> tuple[TaskRecord, Optional[PatchSet]]:
         """Evaluate plan risk & safety; auto-approve and generate patch if eligible."""
         if task.status != TaskStatus.PLAN_READY:
+            return task, None
+
+        project = None
+        if getattr(task, "project_id", None):
+            project = db.get_project(task.project_id)
+        if not isinstance(project, ProjectRecord) and getattr(task, "repo_full_name", None):
+            project = db.get_project_by_repo(task.repo_full_name)
+
+        is_project_read_only = (
+            isinstance(project, ProjectRecord)
+            and project.autonomy_level == ProjectAutonomyLevel.ANALYSIS_ONLY
+        )
+        if (
+            getattr(task, "execution_mode", ExecutionMode.PLAN_THEN_PATCH) == ExecutionMode.ANALYSIS_ONLY
+            or is_project_read_only
+        ):
+            reason_code = "project_analysis_only" if is_project_read_only else "analysis_only_mode"
+            logger.info(
+                "AutonomousDecisionService: Task id=%s halted (%s); skipping autonomous patch/PR.",
+                task.id,
+                reason_code,
+            )
+            try:
+                db.append_log(
+                    TaskLogEntry(
+                        task_id=task.id,
+                        step_number=101,
+                        tool_name="autonomous_decision",
+                        tool_input={"allowed": False, "halted_by": reason_code},
+                        tool_output=f"Autonomous Decision halted ({reason_code}): read-only advisory policy active.",
+                        created_at=datetime.now(timezone.utc),
+                    )
+                )
+            except Exception as err:
+                logger.warning("AutonomousDecisionService: Failed to append analysis_only log: %s", err)
             return task, None
 
         option = resolve_plan_option(plan)

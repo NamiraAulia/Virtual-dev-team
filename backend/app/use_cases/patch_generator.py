@@ -21,7 +21,8 @@ from typing import TYPE_CHECKING, Any, Callable
 
 from app.domain.patch import PatchSet
 from app.domain.plan import StandardPlan
-from app.domain.task import TaskRecord, TaskStatus
+from app.domain.project import ProjectAutonomyLevel, ProjectRecord
+from app.domain.task import ExecutionMode, TaskRecord, TaskStatus
 from app.domain.task_log import TaskLogEntry
 from app.infrastructure.ai.gemini_engine import GeminiEngine
 from app.infrastructure.ai.openrouter_engine import OpenRouterEngine
@@ -94,6 +95,24 @@ class PatchGeneratorUseCase:
         if not task:
             logger.error("Use Case: Task id=%s not found", task_id)
             raise TaskNotFoundError(f"Task '{task_id}' not found")
+
+        project = None
+        if getattr(task, "project_id", None) and hasattr(db, "get_project"):
+            project = db.get_project(task.project_id)
+        if not isinstance(project, ProjectRecord) and getattr(task, "repo_full_name", None) and hasattr(db, "get_project_by_repo"):
+            project = db.get_project_by_repo(task.repo_full_name)
+
+        if (
+            getattr(task, "execution_mode", ExecutionMode.PLAN_THEN_PATCH) == ExecutionMode.ANALYSIS_ONLY
+            or (isinstance(project, ProjectRecord) and project.autonomy_level == ProjectAutonomyLevel.ANALYSIS_ONLY)
+        ):
+            logger.warning(
+                "Use Case: Task id=%s is blocked by analysis_only policy; skipping patch generation.",
+                task_id,
+            )
+            raise InvalidTaskStatusError(
+                f"Task '{task_id}' is restricted to 'analysis_only' mode and cannot generate code patches or PRs."
+            )
 
         allowed_statuses = (TaskStatus.PENDING, TaskStatus.PLAN_READY, TaskStatus.APPROVED)
         if task.status not in allowed_statuses:

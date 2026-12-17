@@ -69,6 +69,7 @@ export const ActionControls: React.FC<ActionControlsProps> = ({
     task.status === 'merged_deploying' ||
     task.status === 'healed_verified';
   const isPlanReady = task.status === 'plan_ready';
+  const isAnalysisCompleted = task.status === 'analysis_completed';
   const isPlanApprovedAwaitingPatch = task.status === 'approved' && patches.length === 0;
   const isRejected = task.status === 'rejected';
   const isFailed = task.status === 'failed';
@@ -82,7 +83,7 @@ export const ActionControls: React.FC<ActionControlsProps> = ({
     ? 4
     : isPlanApprovedAwaitingPatch
     ? 3
-    : isPlanReady
+    : isPlanReady || isAnalysisCompleted
     ? 2
     : isProposed
     ? 0
@@ -122,7 +123,9 @@ export const ActionControls: React.FC<ActionControlsProps> = ({
               {t.actionControls.decisionGateTitle}
             </h3>
             <p className="text-xs text-slate-500 font-sans mt-0.5">
-              {isPrDeployed
+              {isAnalysisCompleted
+                ? t.criticalAnalysis.analysisCompletedDesc
+                : isPrDeployed
                 ? t.actionControls.descApproved
                 : isProposed
                 ? t.actionControls.descProposed
@@ -142,7 +145,11 @@ export const ActionControls: React.FC<ActionControlsProps> = ({
             <FolderGit2 className="w-3.5 h-3.5 text-indigo-600" />
             <span>{task.repo_full_name}</span>
           </span>
-          {isPrDeployed ? (
+          {isAnalysisCompleted ? (
+            <span className="px-2.5 py-1 rounded-md text-xs font-mono font-bold bg-emerald-600 text-white border border-emerald-700">
+              {t.criticalAnalysis.analysisCompletedBadge}
+            </span>
+          ) : isPrDeployed ? (
             <span className="px-2.5 py-1 rounded-md text-xs font-mono font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
               {t.actionControls.statusPrDeployed}
             </span>
@@ -269,6 +276,23 @@ export const ActionControls: React.FC<ActionControlsProps> = ({
                   {t.actionControls.confirmRejection}
                 </button>
               </div>
+            )}
+          </div>
+        ) : isAnalysisCompleted ? (
+          <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-between flex-wrap gap-3">
+            <div className="flex items-center gap-2.5 text-xs font-medium text-emerald-900">
+              <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>{t.criticalAnalysis.analysisCompletedDesc}</span>
+            </div>
+            {onReset && (
+              <button
+                onClick={onReset}
+                disabled={isResetLoading}
+                className="px-3 py-1.5 rounded-lg bg-white border border-emerald-300 text-emerald-800 hover:bg-emerald-100 text-xs font-semibold cursor-pointer disabled:opacity-50 shrink-0"
+                title={t.actionControls.resetTooltip}
+              >
+                {isResetLoading ? t.actionControls.resettingBtn : `↺ ${t.actionControls.resetBtn}`}
+              </button>
             )}
           </div>
         ) : isPlanReady && !hasPatches ? (

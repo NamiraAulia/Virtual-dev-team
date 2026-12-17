@@ -166,6 +166,8 @@ export const RCAPanel: React.FC<RCAPanelProps> = ({
       ? task.description || t.rcaPanel.proposedAwaitingApproval
       : task.status === 'plan_ready'
       ? t.rcaPanel.planReadyAwaitingDecision
+      : task.status === 'analysis_completed'
+      ? t.criticalAnalysis.analysisCompletedRcaSummary
       : task.status === 'rejected' || task.status === 'failed'
       ? t.rcaPanel.executionHalted
       : t.rcaPanel.pendingAwaitingRun;

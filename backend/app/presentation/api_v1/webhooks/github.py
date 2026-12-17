@@ -20,6 +20,7 @@ from pydantic import BaseModel
 
 from app.config import Settings, get_settings
 from app.domain.episodic_memory import EpisodicMemoryCreate
+from app.domain.project import ProjectAutonomyLevel, ProjectRecord
 from app.domain.task import TaskCreate, TaskRecord, TaskStatus
 from app.domain.task_log import TaskLogEntry
 from app.infrastructure.ai.safety_guard import evaluate_self_healing_safety
@@ -203,6 +204,39 @@ async def _handle_check_run_success(
         return GitHubWebhookResponse(
             status="halted_by_safety_guard",
             message=safety.reason,
+            task_id=existing.id,
+        )
+
+    # Per-project autonomy ceiling: stop at Draft PR unless project explicitly opts into AUTO_MERGE
+    project = None
+    if getattr(existing, "project_id", None):
+        project = db.get_project(existing.project_id)
+    if not isinstance(project, ProjectRecord) and repo_full_name:
+        project = db.get_project_by_repo(repo_full_name)
+    if isinstance(project, ProjectRecord) and project.autonomy_level != ProjectAutonomyLevel.AUTO_MERGE:
+        db.append_log(
+            TaskLogEntry(
+                task_id=existing.id,
+                step_number=step_num,
+                tool_name="project_policy_halt",
+                tool_input={
+                    "project_id": project.id,
+                    "autonomy_level": project.autonomy_level.value,
+                    "source": "check_run_success",
+                },
+                tool_output=(
+                    f"Auto-merge halted by project policy '{project.autonomy_level.value}' "
+                    f"for '{project.name}'. PR remains open for manual owner merge."
+                ),
+                created_at=datetime.now(timezone.utc),
+            )
+        )
+        return GitHubWebhookResponse(
+            status="halted_by_project_policy",
+            message=(
+                f"Project '{project.name}' is set to '{project.autonomy_level.value}' "
+                f"(stop at Draft PR); auto-merge skipped."
+            ),
             task_id=existing.id,
         )
 

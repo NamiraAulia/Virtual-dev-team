@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Optional
+from typing import Optional, Any
 
 """
 GitHub Adapter.
@@ -50,7 +50,13 @@ class GitHubAdapter:
 
     @property
     def mock_files(self) -> dict[str, str]:
-        return self._REPO_MOCK_FILES.get(self.repo_full_name, self._MOCK_FILES)
+        target = (self.repo_full_name or "").strip().lower()
+        for repo_key, files in self._REPO_MOCK_FILES.items():
+            if repo_key.lower() == target:
+                return files
+        return {
+            "README.md": f"# {self.repo_full_name}\nRepository offline fallback.",
+        }
 
     def __init__(self, token: str, repo_full_name: str, read_only_mode: bool = False) -> None:
         self.repo_full_name = repo_full_name
@@ -605,14 +611,14 @@ class GitHubAdapter:
         self,
         base_sha: Optional[str],
         head_sha: str,
-        max_cold_start_files: int = 5,
+        max_cold_start_files: int = 20,
     ) -> list[str]:
         """
         Return changed file paths between base_sha and head_sha.
 
         - If base_sha == head_sha: returns [] (0-token fast exit).
         - If base_sha is None (cold start): returns at most max_cold_start_files
-          prioritized files instead of scanning the entire repo.
+          prioritized application source files instead of scanning the entire repo.
         """
         if base_sha and base_sha == head_sha:
             return []
@@ -622,15 +628,70 @@ class GitHubAdapter:
             return files[:max_cold_start_files] if not base_sha else files
 
         if not base_sha:
-            # Cold-start guardrail: inspect only top-level/source entry files
+            # Cold-start guardrail: inspect prioritized app source files, skipping boilerplate/tests/vendor
+            _skip_parts = (
+                "node_modules/",
+                ".next/",
+                "vendor/",
+                "venv/",
+                ".venv/",
+                "dist/",
+                "build/",
+                ".git/",
+                "__pycache__/",
+                "/tests/",
+                "tests/",
+                "__tests__/",
+                "migrations/",
+            )
+            _priority_parts = (
+                "cmd/",
+                "internal/",
+                "pkg/",
+                "handler",
+                "handlers/",
+                "repository/",
+                "service/",
+                "services/",
+                "src/",
+                "app/",
+                "backend/",
+                "frontend/",
+                "api/",
+                "use_cases/",
+                "components/",
+                "routes/",
+                "controllers/",
+                "pages/",
+                "lib/",
+            )
             try:
                 tree = self._repo.get_git_tree(head_sha, recursive=True)
-                candidates = [
-                    item.path
-                    for item in tree.tree
-                    if item.type == "blob"
-                    and item.path.endswith((".py", ".ts", ".tsx", ".js", ".jsx"))
-                ]
+                prioritized: list[str] = []
+                secondary: list[str] = []
+                for item in tree.tree:
+                    if item.type != "blob":
+                        continue
+                    p = item.path
+                    if not p.endswith((".py", ".go", ".ts", ".tsx", ".js", ".jsx")):
+                        continue
+                    lower_p = p.lower()
+                    if any(skip in lower_p for skip in _skip_parts):
+                        continue
+                    if (
+                        lower_p.endswith("__init__.py")
+                        or lower_p.endswith("_test.go")
+                        or lower_p.endswith(".pb.go")
+                        or ".test." in lower_p
+                        or ".spec." in lower_p
+                        or lower_p.endswith(".d.ts")
+                    ):
+                        continue
+                    if any(pri in lower_p for pri in _priority_parts):
+                        prioritized.append(p)
+                    else:
+                        secondary.append(p)
+                candidates = prioritized + secondary
                 return candidates[:max_cold_start_files]
             except Exception as e:
                 logger.warning("GitHubAdapter: Cold-start tree fetch failed: %s", e)
