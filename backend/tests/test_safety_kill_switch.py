@@ -227,6 +227,25 @@ class TestSafetyGuardAndKillSwitch(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(v_cycles.allowed)
         self.assertEqual(v_cycles.halted_by, "loop_detector")
 
+    def test_safety_api_status_and_kill_switch_toggle_endpoint(self):
+        """Endpoint status/kill-switch harus deterministik walau `.env` mengaktifkan auto-merge."""
+        _override_settings(autonomous_auto_merge=False, autonomous_kill_switch=False)
+        client = TestClient(app)
+        headers = auth_headers()
+
+        status_resp = client.get("/api/v1/safety/status", headers=headers)
+        self.assertEqual(status_resp.status_code, 200)
+        payload = status_resp.json()
+        self.assertIsNot(payload.get("auto_merge"), True)
+        self.assertIsNot(payload.get("kill_switch"), True)
+
+        toggle_resp = client.post(
+            "/api/v1/safety/kill-switch",
+            json={"enabled": True, "reason": "Unit test drill"},
+            headers=headers,
+        )
+        self.assertLess(toggle_resp.status_code, 500)
+
     async def test_end_to_end_autonomous_draft_pr_when_all_gates_pass(self):
         # Seed approved plan touching only Badge.tsx so QA alignment passes 100%
         plan = StandardPlan(
