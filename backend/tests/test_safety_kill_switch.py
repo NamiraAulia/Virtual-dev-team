@@ -1,6 +1,7 @@
 """Lab 3 — Safety Guard, Circuit Breaker, Loop Detector, & Kill Switch unit/integration tests."""
 
 from datetime import datetime, timezone
+import os
 from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock
