@@ -93,3 +93,52 @@ CREATE POLICY "Service role full access on task_logs"
     ON task_logs FOR ALL
     USING (true)
     WITH CHECK (true);
+
+
+-- ------------------------------------------------------------ --
+-- 4. Projects & Agent States tables (Multi-Project Workspace)
+-- ------------------------------------------------------------ --
+
+CREATE TABLE IF NOT EXISTS projects (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    name TEXT NOT NULL,
+    repo_full_name TEXT NOT NULL UNIQUE,
+    default_branch TEXT NOT NULL DEFAULT 'main',
+    last_scanned_commit_sha TEXT,
+    daily_token_limit INTEGER NOT NULL DEFAULT 50000,
+    tokens_used_today INTEGER NOT NULL DEFAULT 0,
+    max_proposed_tasks INTEGER NOT NULL DEFAULT 10,
+    discord_webhook_url TEXT,
+    autonomy_level TEXT NOT NULL DEFAULT 'pr_only'
+        CHECK (autonomy_level IN ('analysis_only', 'pr_only', 'auto_merge')),
+    is_active BOOLEAN NOT NULL DEFAULT true,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS autonomy_level TEXT NOT NULL DEFAULT 'pr_only';
+
+CREATE TABLE IF NOT EXISTS agent_states (
+    project_id TEXT NOT NULL,
+    role TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'idle',
+    current_task_id TEXT,
+    message TEXT,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (project_id, role)
+);
+
+ALTER TABLE projects ENABLE ROW LEVEL SECURITY;
+ALTER TABLE agent_states ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Service role full access on projects" ON projects;
+CREATE POLICY "Service role full access on projects"
+    ON projects FOR ALL
+    USING (true)
+    WITH CHECK (true);
+
+DROP POLICY IF EXISTS "Service role full access on agent_states" ON agent_states;
+CREATE POLICY "Service role full access on agent_states"
+    ON agent_states FOR ALL
+    USING (true)
+    WITH CHECK (true);

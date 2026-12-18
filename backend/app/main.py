@@ -31,6 +31,10 @@ from app.use_cases.autonomous_decision import autonomous_decision_service
 from app.use_cases.post_deploy_watchdog import post_deploy_watchdog
 from app.presentation.api_v1.webhooks.github import router as github_router
 from app.presentation.api_v1.webhooks.sentry import router as sentry_router
+from app.presentation.api_v1.webhooks.discord import (
+    admin_router as discord_admin_router,
+    router as discord_router,
+)
 
 # Initialize Logging
 logging.basicConfig(
@@ -123,6 +127,8 @@ app.include_router(projects_router)
 app.include_router(tasks_router)
 app.include_router(sentry_router)
 app.include_router(github_router)
+app.include_router(discord_router)
+app.include_router(discord_admin_router)
 app.include_router(digest_router)
 app.include_router(kpi_router)
 app.include_router(safety_router)
@@ -157,7 +163,7 @@ async def trigger_sample_error():
         "user_email": "customer@example.com",
     }
     
-    # ❌ BUG: Mencoba mengakses key 'discount' yang tidak ada di dictionary
+    # BUG: Mencoba mengakses key 'discount' yang tidak ada di dictionary
     # Ini akan memicu KeyError: 'discount'
     final_price = user_cart["price"] - user_cart["discount"]
     

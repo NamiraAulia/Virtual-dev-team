@@ -155,6 +155,7 @@ def apply_qa_gatekeeper(
     patch_set: PatchSet,
     plan: StandardPlan | None,
     language: str = "en",
+    is_fallback: bool = False,
 ) -> QAReviewReport:
     """Run QA Reviewer Gatekeeper audit, attach results to verification_details, and log."""
     qa_report = review_patch_against_plan(
@@ -162,6 +163,7 @@ def apply_qa_gatekeeper(
         plan=plan,
         task=task,
         language=language,
+        is_fallback=is_fallback,
     )
     details = dict(patch_set.verification_details) if patch_set.verification_details else {}
     details["qa_review"] = qa_report.to_dict()

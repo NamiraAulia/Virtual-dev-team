@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import axios from 'axios';
-import { KeyRound, Languages, Loader2, LogOut, Mail, ShieldCheck } from 'lucide-react';
+import { Eye, EyeOff, KeyRound, Languages, Loader2, LogIn, LogOut, Mail, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { isSupabaseClientConfigured } from '../infrastructure/auth/supabaseAuth';
@@ -25,6 +25,7 @@ export const LoginGate: React.FC<{ children: React.ReactNode }> = ({ children })
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [apiKey, setApiKey] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [magicSent, setMagicSent] = useState(false);
@@ -32,9 +33,9 @@ export const LoginGate: React.FC<{ children: React.ReactNode }> = ({ children })
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-        <div className="flex items-center gap-3 text-slate-600 text-sm font-mono">
-          <Loader2 className="w-5 h-5 animate-spin text-indigo-600" />
+      <div className="min-h-screen bg-light-surface pixel-checker flex items-center justify-center p-6">
+        <div className="bg-light-surface-container-lowest border-2 border-light-outline-variant pixel-shadow px-5 py-3 flex items-center gap-3 text-light-on-surface text-sm font-code">
+          <Loader2 className="w-5 h-5 animate-spin text-light-primary" />
           <span>{t.auth.checkingSession}</span>
         </div>
       </div>
@@ -103,181 +104,229 @@ export const LoginGate: React.FC<{ children: React.ReactNode }> = ({ children })
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
-      <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl shadow-lg p-6 space-y-5">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-xs">
-              <ShieldCheck className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="text-xs font-mono font-bold text-indigo-600">
-                {t.header.brandName}
-              </div>
-              <h1 className="text-lg font-bold text-slate-900">{t.auth.title}</h1>
-            </div>
+    <div className="min-h-screen bg-light-surface text-light-on-surface font-body pixel-checker flex flex-col justify-between p-6">
+      {/* Top Minimal Bar: Brand + ID/EN Switcher */}
+      <header className="max-w-5xl w-full mx-auto flex items-center justify-between gap-4">
+        <div className="flex items-center gap-2.5">
+          <div className="w-9 h-9 bg-light-primary text-light-on-primary border-2 border-light-outline-variant pixel-shadow flex items-center justify-center">
+            <ShieldCheck className="w-5 h-5" />
           </div>
-
-          <div className="flex items-center bg-slate-100 p-1 rounded-lg border border-slate-200 text-xs font-mono">
-            <Languages className="w-3.5 h-3.5 text-slate-500 ml-1 mr-1" />
-            <button
-              type="button"
-              onClick={() => setLanguage('id')}
-              className={`px-2 py-0.5 rounded text-[11px] font-bold cursor-pointer ${
-                language === 'id' ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-500'
-              }`}
-            >
-              ID
-            </button>
-            <button
-              type="button"
-              onClick={() => setLanguage('en')}
-              className={`px-2 py-0.5 rounded text-[11px] font-bold cursor-pointer ${
-                language === 'en' ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-500'
-              }`}
-            >
-              EN
-            </button>
-          </div>
+          <span className="font-headline text-headline-md text-light-on-surface">
+            {t.header.brandName}
+          </span>
         </div>
 
-        <p className="text-xs text-slate-600 leading-relaxed">{t.auth.subtitle}</p>
-
-        <div className="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-xl border border-slate-200 text-xs font-semibold">
+        <div className="flex items-center bg-light-surface-container-lowest border border-light-outline-variant pixel-shadow p-1 font-label text-label-sm">
+          <Languages className="w-3.5 h-3.5 text-light-on-surface-variant ml-1.5 mr-1.5" />
           <button
             type="button"
-            onClick={() => {
-              setActiveTab('owner');
-              setErrorMsg(null);
-            }}
-            className={`flex items-center justify-center gap-1.5 py-2 rounded-lg transition-all cursor-pointer ${
-              tab === 'owner' ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-600'
+            onClick={() => setLanguage('id')}
+            className={`px-2.5 py-1 transition-colors cursor-pointer ${
+              language === 'id'
+                ? 'bg-light-primary text-light-on-primary'
+                : 'text-light-on-surface-variant hover:text-light-on-surface'
             }`}
           >
-            <Mail className="w-3.5 h-3.5" />
-            <span>{t.auth.tabOwner}</span>
+            ID
           </button>
           <button
             type="button"
-            onClick={() => {
-              setActiveTab('apikey');
-              setErrorMsg(null);
-            }}
-            className={`flex items-center justify-center gap-1.5 py-2 rounded-lg transition-all cursor-pointer ${
-              tab === 'apikey' ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-600'
+            onClick={() => setLanguage('en')}
+            className={`px-2.5 py-1 transition-colors cursor-pointer ${
+              language === 'en'
+                ? 'bg-light-primary text-light-on-primary'
+                : 'text-light-on-surface-variant hover:text-light-on-surface'
             }`}
           >
-            <KeyRound className="w-3.5 h-3.5" />
-            <span>{t.auth.tabApiKey}</span>
+            EN
           </button>
         </div>
+      </header>
 
-        {(errorMsg || forbiddenEmail) && (
-          <div className="rounded-xl bg-rose-50 border border-rose-200 p-3 text-xs text-rose-800 flex items-start justify-between gap-2">
-            <span>{errorMsg || t.auth.forbiddenOwner}</span>
-            {forbiddenEmail && (
-              <button
-                type="button"
-                onClick={() => void signOut()}
-                className="inline-flex items-center gap-1 font-bold text-rose-700 hover:underline shrink-0 cursor-pointer"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                {t.auth.signOut}
-              </button>
-            )}
-          </div>
-        )}
-
-        {magicSent && (
-          <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-xs text-emerald-800">
-            {t.auth.magicLinkSent}
-          </div>
-        )}
-
-        {tab === 'owner' ? (
-          <form onSubmit={(e) => void handleOwnerSubmit(e)} className="space-y-3.5">
-            {!config.supabase_login_enabled && (
-              <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-xs text-amber-900">
-                {t.auth.ownerNotConfigured}
-              </div>
-            )}
-            {!supabaseReady && (
-              <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-xs text-amber-900">
-                {t.auth.supabaseEnvMissing}
-              </div>
-            )}
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                {t.auth.emailLabel}
-              </label>
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder={t.auth.emailPlaceholder}
-                className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
-              />
+      {/* Centered Owner Login Card */}
+      <main className="flex-1 flex items-center justify-center py-8">
+        <section className="w-full max-w-md bg-light-surface-container-lowest border-2 border-light-outline-variant pixel-shadow-lg p-7 flex flex-col gap-5">
+          <div className="flex flex-col gap-2">
+            <div className="inline-flex items-center gap-2 self-start bg-light-secondary-container text-light-on-secondary-container border border-light-outline-variant px-3 py-1 font-code text-code-sm">
+              {t.header.brandName} · Plan-First Studio
             </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                {t.auth.passwordLabel}
-              </label>
-              <input
-                type="password"
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder={t.auth.passwordPlaceholder}
-                className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
-              />
+            <h1 className="font-headline text-headline-lg text-light-on-surface">
+              {t.auth.title}
+            </h1>
+            <p className="font-body text-body-md text-light-on-surface-variant">
+              {t.auth.subtitle}
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 gap-1.5 bg-light-surface-container border border-light-outline-variant p-1 font-label text-label-sm">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('owner');
+                setErrorMsg(null);
+              }}
+              className={`flex items-center justify-center gap-1.5 py-2 transition-colors cursor-pointer ${
+                tab === 'owner'
+                  ? 'bg-light-surface-container-lowest text-light-primary border border-light-outline-variant'
+                  : 'text-light-on-surface-variant hover:text-light-on-surface'
+              }`}
+            >
+              <Mail className="w-3.5 h-3.5" />
+              <span>{t.auth.tabOwner}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('apikey');
+                setErrorMsg(null);
+              }}
+              className={`flex items-center justify-center gap-1.5 py-2 transition-colors cursor-pointer ${
+                tab === 'apikey'
+                  ? 'bg-light-surface-container-lowest text-light-primary border border-light-outline-variant'
+                  : 'text-light-on-surface-variant hover:text-light-on-surface'
+              }`}
+            >
+              <KeyRound className="w-3.5 h-3.5" />
+              <span>{t.auth.tabApiKey}</span>
+            </button>
+          </div>
+
+          {(errorMsg || forbiddenEmail) && (
+            <div className="bg-light-error-container border border-light-error p-3 text-xs text-light-on-error-container flex items-start justify-between gap-2">
+              <span>{errorMsg || t.auth.forbiddenOwner}</span>
+              {forbiddenEmail && (
+                <button
+                  type="button"
+                  onClick={() => void signOut()}
+                  className="inline-flex items-center gap-1 font-bold text-light-error hover:underline shrink-0 cursor-pointer"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  {t.auth.signOut}
+                </button>
+              )}
             </div>
-            <div className="flex flex-col gap-2 pt-1">
+          )}
+
+          {magicSent && (
+            <div className="bg-success-container border border-success p-3 text-xs text-on-success-container">
+              {t.auth.magicLinkSent}
+            </div>
+          )}
+
+          {tab === 'owner' ? (
+            <form onSubmit={(e) => void handleOwnerSubmit(e)} className="flex flex-col gap-4">
+              {!config.supabase_login_enabled && (
+                <div className="bg-warning-container border border-warning p-3 text-xs text-on-warning-container">
+                  {t.auth.ownerNotConfigured}
+                </div>
+              )}
+              {!supabaseReady && (
+                <div className="bg-warning-container border border-warning p-3 text-xs text-on-warning-container">
+                  {t.auth.supabaseEnvMissing}
+                </div>
+              )}
+              <div className="flex flex-col gap-1.5">
+                <label className="font-label text-label-sm text-light-on-surface">
+                  {t.auth.emailLabel}
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder={t.auth.emailPlaceholder}
+                  className="bg-light-surface-container-low border border-light-outline-variant px-3.5 py-2.5 font-body text-body-md text-light-on-surface focus:outline-none focus:border-light-primary"
+                />
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <label className="font-label text-label-sm text-light-on-surface">
+                  {t.auth.passwordLabel}
+                </label>
+                <div className="relative flex items-center">
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder={t.auth.passwordPlaceholder}
+                    className="w-full bg-light-surface-container-low border border-light-outline-variant pl-3.5 pr-11 py-2.5 font-body text-body-md text-light-on-surface focus:outline-none focus:border-light-primary"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    className="absolute right-2.5 text-light-on-surface-variant hover:text-light-on-surface p-1 cursor-pointer"
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <div className="bg-light-surface-container border border-light-outline-variant p-3 flex items-center gap-2.5">
+                <ShieldCheck className="w-4 h-4 text-light-tertiary shrink-0" />
+                <p className="font-body text-body-sm text-light-on-surface-variant">
+                  {t.sidebar.guardedAutonomy}
+                </p>
+              </div>
+
+              <div className="flex flex-col gap-2 pt-1">
+                <button
+                  type="submit"
+                  disabled={submitting || !config.supabase_login_enabled || !supabaseReady}
+                  className="w-full inline-flex items-center justify-center gap-2 bg-light-primary hover:bg-light-primary-container disabled:opacity-50 text-light-on-primary border border-light-outline-variant pixel-shadow px-5 py-2.5 font-label text-label-lg transition-colors cursor-pointer"
+                >
+                  <LogIn className="w-4 h-4" />
+                  <span>{submitting ? t.auth.signingInBtn : t.auth.signInBtn}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={
+                    submitting || !email.trim() || !config.supabase_login_enabled || !supabaseReady
+                  }
+                  onClick={() => void handleMagicLink()}
+                  className="w-full bg-light-surface-container-low hover:bg-light-surface-container disabled:opacity-50 text-light-on-surface border border-light-outline-variant font-label text-label-sm py-2 transition-colors cursor-pointer"
+                >
+                  {t.auth.magicLinkBtn}
+                </button>
+              </div>
+            </form>
+          ) : (
+            <form onSubmit={(e) => void handleApiKeySubmit(e)} className="flex flex-col gap-4">
+              <div className="flex flex-col gap-1.5">
+                <label className="font-label text-label-sm text-light-on-surface">
+                  {t.auth.apiKeyLabel}
+                </label>
+                <input
+                  type="password"
+                  required
+                  value={apiKey}
+                  onChange={(e) => setApiKey(e.target.value)}
+                  placeholder={t.auth.apiKeyPlaceholder}
+                  className="w-full bg-light-surface-container-low border border-light-outline-variant px-3.5 py-2.5 font-code text-code-sm text-light-on-surface focus:outline-none focus:border-light-primary"
+                />
+                <p className="font-body text-body-sm text-light-on-surface-variant mt-1">
+                  {t.auth.apiKeyHint}
+                </p>
+              </div>
               <button
                 type="submit"
-                disabled={submitting || !config.supabase_login_enabled || !supabaseReady}
-                className="w-full bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-bold text-xs py-2.5 rounded-lg transition-all cursor-pointer"
+                disabled={submitting || !apiKey.trim()}
+                className="w-full inline-flex items-center justify-center gap-2 bg-light-primary hover:bg-light-primary-container disabled:opacity-50 text-light-on-primary border border-light-outline-variant pixel-shadow px-5 py-2.5 font-label text-label-lg transition-colors cursor-pointer"
               >
-                {submitting ? t.auth.signingInBtn : t.auth.signInBtn}
+                <LogIn className="w-4 h-4" />
+                <span>{submitting ? t.auth.signingInBtn : t.auth.signInBtn}</span>
               </button>
-              <button
-                type="button"
-                disabled={
-                  submitting || !email.trim() || !config.supabase_login_enabled || !supabaseReady
-                }
-                onClick={() => void handleMagicLink()}
-                className="w-full bg-slate-100 hover:bg-slate-200 disabled:opacity-50 text-slate-700 font-semibold text-xs py-2 rounded-lg transition-all cursor-pointer"
-              >
-                {t.auth.magicLinkBtn}
-              </button>
-            </div>
-          </form>
-        ) : (
-          <form onSubmit={(e) => void handleApiKeySubmit(e)} className="space-y-3.5">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                {t.auth.apiKeyLabel}
-              </label>
-              <input
-                type="password"
-                required
-                value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
-                placeholder={t.auth.apiKeyPlaceholder}
-                className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500"
-              />
-              <p className="text-[11px] text-slate-500 mt-1.5">{t.auth.apiKeyHint}</p>
-            </div>
-            <button
-              type="submit"
-              disabled={submitting || !apiKey.trim()}
-              className="w-full bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-bold text-xs py-2.5 rounded-lg transition-all cursor-pointer"
-            >
-              {submitting ? t.auth.signingInBtn : t.auth.signInBtn}
-            </button>
-          </form>
-        )}
-      </div>
+            </form>
+          )}
+        </section>
+      </main>
+
+      {/* Minimal Footer */}
+      <footer className="max-w-5xl w-full mx-auto text-center">
+        <p className="font-body text-body-sm text-light-on-surface-variant">
+          {t.header.brandName} · Plan-First Multi-Role Platform
+        </p>
+      </footer>
     </div>
   );
 };

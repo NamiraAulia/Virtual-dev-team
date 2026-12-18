@@ -42,33 +42,99 @@ def execute_github_tool(github: GitHubAdapter, name: str, args: dict[str, Any]) 
         return {"error": f"Tool '{name}' failed: {str(tool_err)}"}
 
 
+def _repair_json_text(raw: str) -> str:
+    """Apply lightweight, safe repairs for common LLM JSON formatting glitches."""
+    # Remove trailing commas before closing } or ]
+    repaired = re.sub(r",(\s*[}\]])", r"\1", raw)
+    # Escape invalid backslash escapes inside JSON strings (e.g. \s, \d, \w, \', \.)
+    # while preserving valid JSON escapes (\", \\, \/, \b, \f, \n, \r, \t, \u)
+    repaired = re.sub(
+        r'\\(["\\/bfnrtu])|\\(.)',
+        lambda m: m.group(0) if m.group(1) is not None else r"\\" + m.group(2),
+        repaired,
+    )
+    return repaired
+
+
+def _try_parse_json_dict(candidate: str) -> dict[str, Any] | None:
+    """Attempt to parse a JSON object with strict=False and lightweight repair fallback."""
+    for text in (candidate, _repair_json_text(candidate)):
+        try:
+            parsed = json.loads(text, strict=False)
+            if isinstance(parsed, dict):
+                return parsed
+        except Exception:
+            continue
+    return None
+
+
+def _extract_balanced_json_candidates(text: str) -> list[str]:
+    """Extract top-level balanced `{ ... }` JSON object substrings, respecting string literals."""
+    candidates: list[str] = []
+    in_string = False
+    escape = False
+    depth = 0
+    start_idx = -1
+
+    for idx, ch in enumerate(text):
+        if in_string:
+            if escape:
+                escape = False
+            elif ch == "\\":
+                escape = True
+            elif ch == '"':
+                in_string = False
+            continue
+
+        if ch == '"':
+            in_string = True
+        elif ch == "{":
+            if depth == 0:
+                start_idx = idx
+            depth += 1
+        elif ch == "}":
+            if depth > 0:
+                depth -= 1
+                if depth == 0 and start_idx != -1:
+                    candidates.append(text[start_idx : idx + 1])
+                    start_idx = -1
+
+    return candidates
+
+
 def extract_patch_set_from_text(response_text: str, task_id: str) -> PatchSet:
     """Extract and parse a structured PatchSet from LLM output text."""
     text = response_text.strip()
     data: dict[str, Any] | None = None
 
-    # 1. Search for fenced ```json ... ``` code blocks containing "actions"
+    # 1. Try fenced ```json ... ``` blocks (and handle outer fence if inner code contains ```)
     for json_match in re.finditer(r"```(?:json)?\s*([\s\S]*?)\s*```", text):
-        candidate = json_match.group(1).strip()
-        try:
-            parsed = json.loads(candidate)
-            if isinstance(parsed, dict) and "actions" in parsed:
+        parsed = _try_parse_json_dict(json_match.group(1).strip())
+        if parsed and "actions" in parsed:
+            data = parsed
+            break
+
+    # 2. Balanced-brace scan across entire response (handles nested ``` inside replace_block or prose around JSON)
+    if data is None:
+        for candidate in _extract_balanced_json_candidates(text):
+            parsed = _try_parse_json_dict(candidate)
+            if parsed and "actions" in parsed:
                 data = parsed
                 break
-        except Exception:
-            continue
 
-    # 2. Fallback: look for outermost { ... } JSON object
+    # 3. Fallback: outermost { ... } JSON object
     if data is None:
         brace_match = re.search(r"(\{[\s\S]*\})", text)
         raw_json = brace_match.group(1).strip() if brace_match else text
-        try:
-            parsed = json.loads(raw_json)
-            if isinstance(parsed, dict):
-                data = parsed
-        except json.JSONDecodeError as err:
-            logger.error("Failed to parse PatchSet JSON from model output: %s\nOutput:\n%s", err, text)
-            raise ValueError(f"AI response is not valid JSON: {err}") from err
+        parsed = _try_parse_json_dict(raw_json)
+        if parsed is not None:
+            data = parsed
+        else:
+            try:
+                json.loads(_repair_json_text(raw_json), strict=False)
+            except json.JSONDecodeError as err:
+                logger.error("Failed to parse PatchSet JSON from model output: %s\nOutput:\n%s", err, text[:2000])
+                raise ValueError(f"AI response is not valid JSON: {err}") from err
 
     if not isinstance(data, dict):
         raise ValueError("AI response JSON must be an object.")

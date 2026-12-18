@@ -336,7 +336,10 @@ class PlanGeneratorUseCase:
             "Tuliskan seluruh narasi, problem_summary, steps, impact, dan pertanyaan dalam Bahasa Indonesia profesional. "
             "Kunci JSON dan nama berkas harus tetap dalam format aslinya."
             if language == "id"
-            else ""
+            else "\n\nLanguage Directive:\n"
+            "You MUST write all narrative text, problem_summary, steps, impact, and questions in clear, professional English, "
+            "even if the task title or description is written in another language. "
+            "JSON keys and file paths must remain in their original format."
         )
 
         target_model = model_name or "gemini-flash-latest"
@@ -480,6 +483,7 @@ class PlanGeneratorUseCase:
                     system_instruction=full_system_instruction,
                     user_prompt=user_content,
                     temperature=0.0,
+                    json_mode=True,
                     usage_out=token_usage,
                 )
             else:
@@ -584,6 +588,7 @@ class PlanGeneratorUseCase:
                         system_instruction=full_system_instruction,
                         user_prompt=user_content,
                         temperature=0.0,
+                        json_mode=True,
                         usage_out=token_usage,
                     )
                     plan_model_used = compat_default_model

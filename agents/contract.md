@@ -30,6 +30,10 @@ Setiap rencana solusi yang dihasilkan `plan_generator.py` wajib memuat:
   - `POST /api/v1/tasks/{id}/decide` (opsi `A`/`B`/`C`, feedback revisi, atau `complete_analysis` untuk mode `analysis_only`)
   - `POST /api/v1/tasks/{id}/chat` (chat per role)
   - `POST /api/v1/tasks/{id}/meeting` (deliberasi multi-role, maks 3 putaran)
+- **Projects & Repo Scanner:**
+  - `GET /api/v1/projects`, `POST /api/v1/projects`
+  - `GET /api/v1/projects/{project_id}`, `PATCH /api/v1/projects/{project_id}` (termasuk `autonomy_level`: `analysis_only` | `pr_only` | `auto_merge`)
+  - `GET /api/v1/projects/{project_id}/agent-states`, `POST /api/v1/projects/{project_id}/scan`
 - **Digest:** `GET /api/v1/digest/morning`, `POST /api/v1/digest/morning/dispatch`, `GET /api/v1/digest/morning/cron`
 - **KPI & Episodic Memory:**
   - `GET /api/v1/kpi/summary` (Acceptance Rate, Turnaround Time, Token Cost, CI Self-Heal count, `auto_merged_count`, `healed_verified_count`, `auto_rolled_back_count`, `autonomous_success_rate_pct`, Episodic Memories)
@@ -37,6 +41,7 @@ Setiap rencana solusi yang dihasilkan `plan_generator.py` wajib memuat:
 - **Webhooks:**
   - `POST /api/v1/webhooks/sentry` (verifikasi HMAC + cek `PostDeployWatchdog` untuk task `merged_deploying` dalam jendela `AUTONOMOUS_WATCHDOG_WINDOW_MINUTES` -> *auto-revert* ke `auto_rolled_back` & alert Owner jika cocok, atau deduplikasi & enqueue task baru)
   - `POST /api/v1/webhooks/github` (trigger dari GitHub `issues:opened`, `check_run:completed` gagal -> self-healing, `check_run:completed` sukses -> auto-merge ke `merged_deploying` jika `autonomous_mode` + `autonomous_auto_merge` + `ai-auto/*` + `auto_approve` + safety guard lolos, dan `pull_request_review:changes_requested`)
+  - `POST /api/v1/webhooks/discord` (2-way Discord Interactions dengan verifikasi Ed25519 `X-Signature-Ed25519` & `X-Signature-Timestamp` menggunakan `DISCORD_PUBLIC_KEY`: Type 1 PING, Type 2 slash command `/chat`, `/meeting`, `/approve`, `/revisi`, `/tanya`, `/scan`, serta Type 3 button `approve:<task_id>:<option>` & `reject:<task_id>`)
 - **Post-Deploy Watchdog (`post_deploy_watchdog.py`):** sweep background tiap 60 detik mempromosikan task `merged_deploying` yang lolos jendela pemantauan tanpa regresi Sentry ke `healed_verified`.
 
 ## 4. Patch Contract
@@ -57,7 +62,7 @@ Setiap rencana solusi yang dihasilkan `plan_generator.py` wajib memuat:
 - Sebelum transisi ke `patch_ready`, `qa_reviewer.py` menjalankan QA Reviewer Gatekeeper (kesesuaian cakupan `StandardPlan`, pemindaian secret/keamanan, kebersihan diff, dan ko-generasi saran unit test) lalu menyertakan `qa_review` ke `verification_breakdown` serta audit log `qa_reviewer_gatekeeper`.
 
 ## 5. Auth Contract
-- Seluruh endpoint `/api/v1/tasks`, `/api/v1/projects`, `/api/v1/kpi`, `/api/v1/safety`, dan `/api/v1/digest/morning` diproteksi `verify_api_key` (sedangkan `/api/v1/digest/morning/cron` & `/dispatch` memakai `verify_cron_or_api_key`). Endpoint publik hanya `/health`, `/api/v1/health`, `/api/v1/auth/config`, serta webhook eksternal ber-HMAC (`/api/v1/webhooks/sentry`, `/api/v1/webhooks/github`).
+- Seluruh endpoint `/api/v1/tasks`, `/api/v1/projects`, `/api/v1/kpi`, `/api/v1/safety`, dan `/api/v1/digest/morning` diproteksi `verify_api_key` (sedangkan `/api/v1/digest/morning/cron` & `/dispatch` memakai `verify_cron_or_api_key`). Endpoint publik hanya `/health`, `/api/v1/health`, `/api/v1/auth/config`, serta webhook eksternal terverifikasi kriptografis (`/api/v1/webhooks/sentry`, `/api/v1/webhooks/github`, `/api/v1/webhooks/discord`).
 - Dua kredensial diterima:
   1. **Machine API Key:** `X-API-Key: <API_AUTH_TOKEN>` atau `Authorization: Bearer <API_AUTH_TOKEN>`.
   2. **Supabase Owner JWT:** `Authorization: Bearer <supabase_access_token>` (diverifikasi server-side ke `/auth/v1/user` dan wajib cocok dengan daftar `OWNER_EMAILS` — tidak memakai `user_metadata`). Khusus endpoint SSE `*/stream`, parameter `?access_token=<token>` diizinkan karena `EventSource` browser tidak bisa mengirim header.

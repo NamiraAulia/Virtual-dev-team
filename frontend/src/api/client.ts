@@ -186,7 +186,7 @@ export const api = {
       `/tasks/${taskId}/run?language=${encodeURIComponent(language)}&model=${encodeURIComponent(model)}`,
       null,
       {
-        timeout: 180000,
+        timeout: 300000,
       },
     );
     return response.data;
@@ -287,7 +287,7 @@ export const api = {
     const response = await apiClient.post<StandardPlan>(
       `/tasks/${taskId}/plan/generate?language=${encodeURIComponent(language)}${modelParam}`,
       null,
-      { timeout: 180000 },
+      { timeout: 300000 },
     );
     return response.data;
   },
@@ -318,7 +318,7 @@ export const api = {
         language,
         model,
       },
-      { timeout: 180000 },
+      { timeout: 300000 },
     );
     return response.data;
   },

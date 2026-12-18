@@ -125,6 +125,59 @@ class TestFreePIOpenAICompatible(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(captured["model_name"], "deepseek-v4.1-flash")
         self.assertEqual(patch_set.summary, "Updated greeting via DeepSeek")
 
+    def test_extract_patch_set_handles_invalid_escapes_trailing_commas_and_nested_backticks(self) -> None:
+        from app.infrastructure.ai.engine_common import extract_patch_set_from_text
+
+        raw_response = r'''Here is the patch:
+```json
+{
+  "summary": "Fix regex and markdown docstring",
+  "actions": [
+    {
+      "file_path": "backend/app/helper.py",
+      "search_block": "pattern = re.compile(r\"\\s+\")",
+      "replace_block": "pattern = re.compile(r\"\s+\d+\")\n# Example: ```python\n# pass\n# ```",
+      "explanation": "Match digits after whitespace",
+    },
+  ]
+}
+```'''
+        patch_set = extract_patch_set_from_text(raw_response, "task-123")
+        self.assertEqual(patch_set.summary, "Fix regex and markdown docstring")
+        self.assertEqual(len(patch_set.actions), 1)
+        self.assertEqual(patch_set.actions[0].file_path, "backend/app/helper.py")
+
+    def test_openrouter_extract_message_content_falls_back_to_reasoning(self) -> None:
+        from app.infrastructure.ai.openrouter_engine import OpenRouterEngine
+
+        msg = {
+            "content": "",
+            "reasoning_content": '{"summary": "ok", "actions": [{"file_path": "a.py", "search_block": "x", "replace_block": "y", "explanation": "z"}]}',
+        }
+        extracted = OpenRouterEngine._extract_message_content(msg)
+        self.assertIn('"actions"', extracted)
+
+    def test_qa_reviewer_rejects_placeholder_fallback_patch(self) -> None:
+        from app.domain.patch import PatchAction, PatchSet
+        from app.infrastructure.ai.qa_reviewer import review_patch_against_plan
+
+        ps = PatchSet(
+            task_id="task-fb-1",
+            summary="[Fallback Mode — AI Patch Gagal: ValueError] Patch terarah",
+            actions=[
+                PatchAction(
+                    file_path="backend/app/infrastructure/database/supabase_client.py",
+                    search_block='from __future__ import annotations\n\n"""',
+                    replace_block='from __future__ import annotations\n\n"""\n# Applied Standard Recommended Fix for: Test',
+                    explanation="Fallback stub",
+                )
+            ],
+        )
+        report = review_patch_against_plan(ps, language="id", is_fallback=True)
+        self.assertFalse(report.passed)
+        self.assertEqual(report.verdict, "changes_requested")
+        self.assertEqual(report.qa_score, 0.0)
+
 
 if __name__ == "__main__":
     unittest.main()

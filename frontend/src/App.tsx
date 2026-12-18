@@ -205,7 +205,7 @@ function DashboardContent() {
     "gopos-app";
 
   return (
-    <div className="min-h-screen bg-slate-50 flex text-slate-900">
+    <div className="min-h-screen bg-light-surface flex text-light-on-surface font-body">
       <Sidebar
         currentTab={currentTab}
         onTabChange={setCurrentTab}
@@ -256,26 +256,27 @@ function DashboardContent() {
 
               {/* Collapsible Mini Office 2D (collapsed by default to keep workspace above the fold) */}
               <div className="space-y-2">
-                <div className="bg-white border border-slate-200 rounded-xl px-4 py-2.5 shadow-xs flex items-center justify-between flex-wrap gap-2">
+                <div className="bg-light-surface-container-lowest border border-light-outline-variant pixel-shadow px-4 py-2.5 flex items-center justify-between flex-wrap gap-2">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <MonitorPlay className="w-4 h-4 text-indigo-600 shrink-0" />
-                    <span className="text-xs font-bold text-slate-800">
+                    <MonitorPlay className="w-4 h-4 text-light-primary shrink-0" />
+                    <span className="font-headline text-xs text-light-on-surface">
                       {t.miniOffice.title}
                     </span>
-                    <span className="hidden sm:inline text-[11px] text-slate-400 truncate">
+                    <span className="hidden sm:inline text-xs text-light-on-surface-variant truncate">
                       — {t.commandBoard.miniOfficeHint}
                     </span>
                     {isExploring && (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-mono font-semibold">
-                        <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 animate-pulse" />
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-success-container text-on-success-container border border-light-outline-variant font-label text-[10px]">
+                        <span className="w-1.5 h-1.5 bg-success anim-pixel-blink" />
                         Live
                       </span>
                     )}
                   </div>
                   <div className="flex items-center gap-2">
                     <button
+                      type="button"
                       onClick={() => setIsMiniOfficeExpanded((prev) => !prev)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 text-[11px] font-semibold text-slate-700 cursor-pointer transition-colors"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 bg-light-surface-container-low hover:bg-light-surface-container border border-light-outline-variant font-label text-[11px] text-light-on-surface cursor-pointer transition-colors"
                     >
                       <span>
                         {isMiniOfficeExpanded
@@ -283,9 +284,9 @@ function DashboardContent() {
                           : t.commandBoard.showMiniOffice}
                       </span>
                       {isMiniOfficeExpanded ? (
-                        <ChevronUp className="w-3.5 h-3.5 text-slate-500" />
+                        <ChevronUp className="w-3.5 h-3.5 text-light-on-surface-variant" />
                       ) : (
-                        <ChevronDown className="w-3.5 h-3.5 text-slate-500" />
+                        <ChevronDown className="w-3.5 h-3.5 text-light-on-surface-variant" />
                       )}
                     </button>
                   </div>
@@ -301,24 +302,25 @@ function DashboardContent() {
                 )}
               </div>
 
-              <div className="flex items-center justify-between gap-2 bg-white border border-slate-200 px-4 py-2 rounded-xl text-xs font-mono shadow-xs">
+              <div className="flex items-center justify-between gap-2 bg-light-surface-container-lowest border border-light-outline-variant pixel-shadow px-4 py-2 text-xs font-code">
                 <div className="flex items-center gap-2 overflow-x-auto max-w-full">
-                  <span className="text-slate-400 font-bold uppercase text-[10px] shrink-0">
+                  <span className="text-light-on-surface-variant font-label uppercase text-[10px] shrink-0">
                     {t.commandBoard.activeTaskLabel}
                   </span>
                   {tasks.length === 0 ? (
-                    <span className="text-slate-400 text-xs font-sans italic">
+                    <span className="text-light-on-surface-variant text-xs font-body italic">
                       {t.commandBoard.noActiveTasks}
                     </span>
                   ) : (
                     tasks.map((taskItem) => (
                       <button
                         key={taskItem.id}
+                        type="button"
                         onClick={() => setSelectedTaskId(taskItem.id)}
-                        className={`px-2.5 py-1 rounded-lg text-xs font-mono font-medium truncate max-w-[200px] cursor-pointer text-left transition-all shrink-0 ${
+                        className={`px-2.5 py-1 text-xs font-code truncate max-w-[200px] cursor-pointer text-left transition-colors shrink-0 border ${
                           taskItem.id === effectiveTaskId
-                            ? "bg-indigo-50 text-indigo-700 font-bold border border-indigo-200 shadow-2xs"
-                            : "text-slate-600 hover:bg-slate-100 border border-transparent"
+                            ? "bg-light-secondary-container text-light-on-secondary-container font-bold border-light-outline-variant"
+                            : "text-light-on-surface-variant hover:bg-light-surface-container-low border-transparent"
                         }`}
                         title={taskItem.title}
                       >
@@ -328,9 +330,10 @@ function DashboardContent() {
                   )}
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0 pl-3 border-l border-slate-200">
+                <div className="flex items-center gap-2 shrink-0 pl-3 border-l border-light-outline-variant">
                   {activeTask && (
                     <button
+                      type="button"
                       onClick={() => {
                         if (
                           window.confirm(
@@ -343,7 +346,7 @@ function DashboardContent() {
                         }
                       }}
                       disabled={deleteMutation.isPending}
-                      className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer disabled:opacity-50"
+                      className="p-1.5 text-light-on-surface-variant hover:text-light-error hover:bg-light-error-container border border-transparent hover:border-light-error transition-colors cursor-pointer disabled:opacity-50"
                       title={t.commandBoard.deleteActiveTaskTitle}
                       aria-label={t.commandBoard.deleteActiveTaskTitle}
                     >
@@ -352,8 +355,9 @@ function DashboardContent() {
                   )}
 
                   <button
+                    type="button"
                     onClick={() => setIsModalOpen(true)}
-                    className="flex items-center gap-1 text-indigo-600 hover:text-indigo-800 font-bold text-xs cursor-pointer"
+                    className="flex items-center gap-1 text-light-primary hover:underline font-label text-[11px] cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     <span>{t.commandBoard.newButton}</span>
@@ -509,17 +513,17 @@ function DashboardContent() {
 
           {/* Tab 3: PR & Patch History */}
           {currentTab === "prs" && (
-            <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-xs space-y-4">
-              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+            <div className="bg-light-surface-container-lowest border border-light-outline-variant pixel-shadow p-5 space-y-4">
+              <div className="flex items-center justify-between border-b border-light-outline-variant pb-3">
                 <div className="flex items-center gap-2">
-                  <GitPullRequest className="w-5 h-5 text-indigo-600" />
-                  <h2 className="text-sm font-bold text-slate-900">
+                  <GitPullRequest className="w-5 h-5 text-light-primary" />
+                  <h2 className="font-headline text-sm text-light-on-surface">
                     {t.commandBoard.prSectionTitle}
                   </h2>
                 </div>
               </div>
 
-              <div className="divide-y divide-slate-100">
+              <div className="divide-y divide-light-outline-variant/40">
                 {tasks.filter(
                   (taskItem) =>
                     taskItem.status === "approved" ||
@@ -529,7 +533,7 @@ function DashboardContent() {
                     taskItem.status === "auto_rolled_back" ||
                     taskItem.pr_number,
                 ).length === 0 ? (
-                  <div className="py-8 text-center text-xs text-slate-400 font-mono">
+                  <div className="py-8 text-center text-xs text-light-on-surface-variant font-code">
                     {t.commandBoard.noApprovedPrs}
                   </div>
                 ) : (
@@ -546,13 +550,13 @@ function DashboardContent() {
                     .map((taskItem) => (
                       <div
                         key={taskItem.id}
-                        className="py-3 flex items-center justify-between flex-wrap gap-2 text-xs font-mono"
+                        className="py-3 flex items-center justify-between flex-wrap gap-2 text-xs font-code"
                       >
                         <div>
-                          <div className="font-bold text-slate-900">
+                          <div className="font-title font-bold text-light-on-surface">
                             {taskItem.title}
                           </div>
-                          <div className="text-[11px] text-slate-500">
+                          <div className="text-[11px] text-light-on-surface-variant">
                             {taskItem.repo_full_name} •{" "}
                             {taskItem.pr_number
                               ? `PR #${taskItem.pr_number}`
@@ -565,7 +569,7 @@ function DashboardContent() {
                             href={taskItem.pr_url}
                             target="_blank"
                             rel="noreferrer"
-                            className="flex items-center gap-1.5 px-3 py-1 bg-indigo-50 text-indigo-700 rounded-lg border border-indigo-200 font-bold hover:bg-indigo-100"
+                            className="flex items-center gap-1.5 px-3 py-1 bg-light-primary text-light-on-primary border border-light-outline-variant font-label text-[11px] hover:bg-light-primary-container"
                           >
                             <span>{t.commandBoard.openOnGithub}</span>
                             <ExternalLink className="w-3.5 h-3.5" />

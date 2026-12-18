@@ -24,7 +24,6 @@ export const PipelineStages: React.FC<PipelineStagesProps> = ({
 }) => {
   const { t, format } = useLanguage();
 
-  // Determine state of each stage strictly from real task state
   const isPostPr =
     status === 'pr_created' ||
     status === 'merged_deploying' ||
@@ -58,44 +57,44 @@ export const PipelineStages: React.FC<PipelineStagesProps> = ({
     <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
       {/* Step 1: Task Selected */}
       <div
-        className={`p-3 rounded-xl border flex items-center gap-3 transition-all ${
+        className={`p-3 border flex items-center gap-3 transition-colors ${
           isStage1Done
-            ? 'bg-white border-emerald-200 shadow-xs'
-            : 'bg-slate-50/70 border-slate-200 opacity-80'
+            ? 'bg-light-surface-container-lowest border-light-outline-variant pixel-shadow'
+            : 'bg-light-surface-container border-light-outline-variant/60 opacity-75'
         }`}
       >
         <div
-          className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 ${
+          className={`w-8 h-8 border border-light-outline-variant flex items-center justify-center shrink-0 ${
             isStage1Done
-              ? 'bg-emerald-50 border-emerald-200 text-emerald-600'
-              : 'bg-slate-100 border-slate-200 text-slate-400'
+              ? 'bg-success-container text-on-success-container'
+              : 'bg-light-surface-container-high text-light-on-surface-variant'
           }`}
         >
           {isStage1Done ? (
-            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+            <CheckCircle2 className="w-4 h-4" />
           ) : (
             <ClipboardList className="w-4 h-4" />
           )}
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-1">
-            <span className="text-[10px] font-semibold tracking-wide text-slate-500 uppercase">
+            <span className="font-label text-[10px] text-light-on-surface-variant uppercase">
               {format(t.stages.stepLabel, { num: 1 })}
             </span>
             <span
-              className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${
+              className={`font-label text-[10px] px-1.5 py-0.5 border border-light-outline-variant ${
                 isStage1Done
-                  ? 'text-emerald-700 bg-emerald-50 border-emerald-100'
-                  : 'text-slate-500 bg-slate-100 border-slate-200'
+                  ? 'bg-success-container text-on-success-container'
+                  : 'bg-light-surface-container text-light-on-surface-variant'
               }`}
             >
               {isStage1Done ? t.stages.statusDone : t.stages.statusPending}
             </span>
           </div>
-          <div className="font-semibold text-xs text-slate-900 truncate mt-0.5">
+          <div className="font-title font-bold text-xs text-light-on-surface truncate mt-0.5">
             {t.stages.stage01.title}
           </div>
-          <div className="text-[11px] text-slate-500 truncate">
+          <div className="text-[11px] text-light-on-surface-variant truncate">
             {isStage1Done ? t.stages.stage01.desc : t.stages.stage01.descEmpty}
           </div>
         </div>
@@ -103,49 +102,49 @@ export const PipelineStages: React.FC<PipelineStagesProps> = ({
 
       {/* Step 2: Analysis & Plan */}
       <div
-        className={`p-3 rounded-xl border flex items-center gap-3 transition-all ${
+        className={`p-3 border flex items-center gap-3 transition-colors ${
           isStage2Active
-            ? 'bg-indigo-50/70 border-indigo-300 shadow-xs ring-2 ring-indigo-500/20'
+            ? 'bg-light-secondary-container border-light-outline-variant pixel-shadow'
             : isTerminated
-            ? 'bg-rose-50/40 border-rose-200'
+            ? 'bg-light-error-container border-light-error'
             : isStage2Done
-            ? 'bg-white border-emerald-200 shadow-xs'
-            : 'bg-slate-50/60 border-slate-200 opacity-75'
+            ? 'bg-light-surface-container-lowest border-light-outline-variant pixel-shadow'
+            : 'bg-light-surface-container border-light-outline-variant/60 opacity-75'
         }`}
       >
         <div
-          className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border ${
+          className={`w-8 h-8 border border-light-outline-variant flex items-center justify-center shrink-0 ${
             isStage2Active
-              ? 'bg-indigo-100 border-indigo-300 text-indigo-700 animate-pulse'
+              ? 'bg-light-primary text-light-on-primary anim-pixel-blink'
               : isTerminated
-              ? 'bg-rose-50 border-rose-200 text-rose-600'
+              ? 'bg-light-error text-light-on-error'
               : isStage2Done
-              ? 'bg-emerald-50 border-emerald-200 text-emerald-600'
-              : 'bg-slate-100 border-slate-200 text-slate-400'
+              ? 'bg-success-container text-on-success-container'
+              : 'bg-light-surface-container-high text-light-on-surface-variant'
           }`}
         >
           {isTerminated ? (
-            <XCircle className="w-4 h-4 text-rose-600" />
+            <XCircle className="w-4 h-4" />
           ) : isStage2Done ? (
-            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+            <CheckCircle2 className="w-4 h-4" />
           ) : (
             <Code2 className="w-4 h-4" />
           )}
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-1">
-            <span className="text-[10px] font-semibold tracking-wide text-slate-500 uppercase">
+            <span className="font-label text-[10px] text-light-on-surface-variant uppercase">
               {format(t.stages.stepLabel, { num: 2 })}
             </span>
             <span
-              className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${
+              className={`font-label text-[10px] px-1.5 py-0.5 border border-light-outline-variant ${
                 isStage2Active
-                  ? 'text-indigo-700 bg-indigo-100 border-indigo-200 animate-pulse'
+                  ? 'bg-light-primary text-light-on-primary'
                   : isTerminated
-                  ? 'text-rose-700 bg-rose-50 border-rose-200'
+                  ? 'bg-light-error text-light-on-error'
                   : isStage2Done
-                  ? 'text-emerald-700 bg-emerald-50 border-emerald-100'
-                  : 'text-slate-500 bg-slate-100 border-slate-200'
+                  ? 'bg-success-container text-on-success-container'
+                  : 'bg-light-surface-container text-light-on-surface-variant'
               }`}
             >
               {isStage2Active
@@ -157,10 +156,10 @@ export const PipelineStages: React.FC<PipelineStagesProps> = ({
                 : t.stages.statusPending}
             </span>
           </div>
-          <div className="font-semibold text-xs text-slate-900 truncate mt-0.5">
+          <div className="font-title font-bold text-xs text-light-on-surface truncate mt-0.5">
             {t.stages.stage02.title}
           </div>
-          <div className="text-[11px] text-slate-500 truncate">
+          <div className="text-[11px] text-light-on-surface-variant truncate">
             {t.stages.stage02.desc}
           </div>
         </div>
@@ -168,41 +167,41 @@ export const PipelineStages: React.FC<PipelineStagesProps> = ({
 
       {/* Step 3: Patch & QA Review */}
       <div
-        className={`p-3 rounded-xl border flex items-center gap-3 transition-all ${
+        className={`p-3 border flex items-center gap-3 transition-colors ${
           isStage3Active
-            ? 'bg-indigo-50/60 border-indigo-300 shadow-xs'
+            ? 'bg-light-secondary-container border-light-outline-variant pixel-shadow'
             : isStage3Done
-            ? 'bg-white border-emerald-200 shadow-xs'
-            : 'bg-slate-50/60 border-slate-200 opacity-75'
+            ? 'bg-light-surface-container-lowest border-light-outline-variant pixel-shadow'
+            : 'bg-light-surface-container border-light-outline-variant/60 opacity-75'
         }`}
       >
         <div
-          className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border ${
+          className={`w-8 h-8 border border-light-outline-variant flex items-center justify-center shrink-0 ${
             isStage3Active
-              ? 'bg-indigo-100 border-indigo-300 text-indigo-700'
+              ? 'bg-light-primary text-light-on-primary'
               : isStage3Done
-              ? 'bg-emerald-50 border-emerald-200 text-emerald-600'
-              : 'bg-slate-100 border-slate-200 text-slate-400'
+              ? 'bg-success-container text-on-success-container'
+              : 'bg-light-surface-container-high text-light-on-surface-variant'
           }`}
         >
           {isStage3Done ? (
-            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+            <CheckCircle2 className="w-4 h-4" />
           ) : (
             <Search className="w-4 h-4" />
           )}
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-1">
-            <span className="text-[10px] font-semibold tracking-wide text-slate-500 uppercase">
+            <span className="font-label text-[10px] text-light-on-surface-variant uppercase">
               {format(t.stages.stepLabel, { num: 3 })}
             </span>
             <span
-              className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${
+              className={`font-label text-[10px] px-1.5 py-0.5 border border-light-outline-variant ${
                 isStage3Active
-                  ? 'text-indigo-700 bg-indigo-100 border-indigo-200'
+                  ? 'bg-light-primary text-light-on-primary'
                   : isStage3Done
-                  ? 'text-emerald-700 bg-emerald-50 border-emerald-100'
-                  : 'text-slate-500 bg-slate-100 border-slate-200'
+                  ? 'bg-success-container text-on-success-container'
+                  : 'bg-light-surface-container text-light-on-surface-variant'
               }`}
             >
               {isStage3Active
@@ -212,10 +211,10 @@ export const PipelineStages: React.FC<PipelineStagesProps> = ({
                 : t.stages.stage03.statusPending}
             </span>
           </div>
-          <div className="font-semibold text-xs text-slate-900 truncate mt-0.5">
+          <div className="font-title font-bold text-xs text-light-on-surface truncate mt-0.5">
             {t.stages.stage03.title}
           </div>
-          <div className="text-[11px] text-slate-500 truncate">
+          <div className="text-[11px] text-light-on-surface-variant truncate">
             {t.stages.stage03.desc}
           </div>
         </div>
@@ -223,43 +222,43 @@ export const PipelineStages: React.FC<PipelineStagesProps> = ({
 
       {/* Step 4: PR / Export Patch */}
       <div
-        className={`p-3 rounded-xl border flex items-center gap-3 transition-all ${
+        className={`p-3 border flex items-center gap-3 transition-colors ${
           isStage4Done
-            ? 'bg-white border-emerald-200 shadow-xs'
+            ? 'bg-light-surface-container-lowest border-light-outline-variant pixel-shadow'
             : isStage4Active
-            ? 'bg-amber-50/70 border-amber-300 shadow-xs'
-            : 'bg-slate-50/60 border-slate-200 opacity-75'
+            ? 'bg-warning-container border-light-outline-variant pixel-shadow'
+            : 'bg-light-surface-container border-light-outline-variant/60 opacity-75'
         }`}
       >
         <div
-          className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border ${
+          className={`w-8 h-8 border border-light-outline-variant flex items-center justify-center shrink-0 ${
             isStage4Done
-              ? 'bg-emerald-50 border-emerald-200 text-emerald-600'
+              ? 'bg-success-container text-on-success-container'
               : isStage4Active
-              ? 'bg-amber-100 border-amber-300 text-amber-700'
-              : 'bg-slate-100 border-slate-200 text-slate-400'
+              ? 'bg-warning text-on-warning'
+              : 'bg-light-surface-container-high text-light-on-surface-variant'
           }`}
         >
           {isStage4Done ? (
-            <GitPullRequest className="w-4 h-4 text-emerald-600" />
+            <GitPullRequest className="w-4 h-4" />
           ) : isStage4Active ? (
-            <GitPullRequest className="w-4 h-4 text-amber-600" />
+            <GitPullRequest className="w-4 h-4" />
           ) : (
             <Clock className="w-4 h-4" />
           )}
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-1">
-            <span className="text-[10px] font-semibold tracking-wide text-slate-500 uppercase">
+            <span className="font-label text-[10px] text-light-on-surface-variant uppercase">
               {format(t.stages.stepLabel, { num: 4 })}
             </span>
             <span
-              className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${
+              className={`font-label text-[10px] px-1.5 py-0.5 border border-light-outline-variant ${
                 isStage4Done
-                  ? 'text-emerald-700 bg-emerald-50 border-emerald-100'
+                  ? 'bg-success-container text-on-success-container'
                   : isStage4Active
-                  ? 'text-amber-700 bg-amber-100 border-amber-200'
-                  : 'text-slate-500 bg-slate-100 border-slate-200'
+                  ? 'bg-warning text-on-warning'
+                  : 'bg-light-surface-container text-light-on-surface-variant'
               }`}
             >
               {isStage4Done
@@ -269,10 +268,10 @@ export const PipelineStages: React.FC<PipelineStagesProps> = ({
                 : t.stages.stage04.statusLocked}
             </span>
           </div>
-          <div className="font-semibold text-xs text-slate-900 truncate mt-0.5">
+          <div className="font-title font-bold text-xs text-light-on-surface truncate mt-0.5">
             {t.stages.stage04.title}
           </div>
-          <div className="text-[11px] text-slate-500 truncate">
+          <div className="text-[11px] text-light-on-surface-variant truncate">
             {isStage4Done
               ? t.stages.stage04.descCreated
               : t.stages.stage04.descWaiting}

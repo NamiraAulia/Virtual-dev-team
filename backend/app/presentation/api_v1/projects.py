@@ -15,7 +15,7 @@ from pydantic import BaseModel
 
 from app.config import Settings, get_settings
 from app.domain.project import AgentStateRecord, ProjectCreate, ProjectRecord, ProjectUpdate
-from app.infrastructure.database.supabase_client import SupabaseClient
+from app.infrastructure.database.supabase_client import DatabasePersistenceError, SupabaseClient
 from app.infrastructure.security.auth import verify_api_key
 from app.use_cases.repo_scanner import ScanResult, repo_scanner_use_case
 
@@ -46,7 +46,10 @@ def create_project(
             status_code=409,
             detail=f"Project for repository '{payload.repo_full_name}' already exists (id={existing.id}).",
         )
-    return db.create_project(payload)
+    try:
+        return db.create_project(payload)
+    except DatabasePersistenceError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
 @router.get("/{project_id}", response_model=ProjectRecord)
@@ -69,7 +72,10 @@ def update_project(
     _: None = Depends(verify_api_key),
 ) -> ProjectRecord:
     """Update project configuration, scan checkpoint, or daily token cap."""
-    updated = db.update_project(project_id, payload)
+    try:
+        updated = db.update_project(project_id, payload)
+    except DatabasePersistenceError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     if not updated:
         raise HTTPException(status_code=404, detail="Project not found")
     return updated
@@ -108,11 +114,14 @@ async def scan_project_repository(
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
     req = payload or ScanTriggerRequest()
-    return await repo_scanner_use_case.execute(
-        project_id=project_id,
-        db=db,
-        settings=settings,
-        max_files=req.max_files,
-        language=req.language,
-        force=req.force,
-    )
+    try:
+        return await repo_scanner_use_case.execute(
+            project_id=project_id,
+            db=db,
+            settings=settings,
+            max_files=req.max_files,
+            language=req.language,
+            force=req.force,
+        )
+    except DatabasePersistenceError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc

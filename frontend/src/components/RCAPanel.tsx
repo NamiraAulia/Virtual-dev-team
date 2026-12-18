@@ -30,7 +30,7 @@ const InfoTooltip: React.FC<{ text: string }> = ({ text }) => (
   <span
     title={text}
     aria-label={text}
-    className="inline-flex items-center text-slate-400 hover:text-slate-600 cursor-help shrink-0"
+    className="inline-flex items-center text-light-on-surface-variant hover:text-light-on-surface-variant cursor-help shrink-0"
   >
     <HelpCircle className="w-3.5 h-3.5" />
   </span>
@@ -42,19 +42,19 @@ const getStatusBadgeStyle = (status: TaskStatus): string => {
     case 'approved':
     case 'pr_created':
     case 'healed_verified':
-      return 'bg-emerald-50 text-emerald-700 border-emerald-200';
+      return 'bg-success-container text-on-success-container border-light-outline-variant';
     case 'exploring':
     case 'merged_deploying':
-      return 'bg-indigo-50 text-indigo-700 border-indigo-200';
+      return 'bg-light-secondary-container text-light-primary border-light-outline-variant';
     case 'plan_ready':
     case 'proposed':
-      return 'bg-amber-50 text-amber-800 border-amber-200';
+      return 'bg-warning-container text-on-warning-container border-light-outline-variant';
     case 'failed':
     case 'rejected':
     case 'auto_rolled_back':
-      return 'bg-rose-50 text-rose-700 border-rose-200';
+      return 'bg-light-error-container text-light-error border-light-error';
     default:
-      return 'bg-slate-100 text-slate-700 border-slate-200';
+      return 'bg-light-surface-container text-light-on-surface border-light-outline-variant';
   }
 };
 
@@ -102,18 +102,18 @@ export const RCAPanel: React.FC<RCAPanelProps> = ({
     ];
 
     return (
-      <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-xs space-y-4">
-        <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-          <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+      <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-xl p-5 pixel-shadow space-y-4">
+        <div className="flex items-center justify-between border-b border-light-outline-variant/40 pb-3">
+          <h2 className="text-xs font-semibold uppercase tracking-wide text-light-on-surface-variant">
             {t.rcaPanel.panelTitle}
           </h2>
         </div>
 
         <div className="space-y-1">
-          <h3 className="text-sm font-semibold text-slate-900">
+          <h3 className="text-sm font-semibold text-light-on-surface">
             {t.rcaPanel.emptyTitle}
           </h3>
-          <p className="text-xs text-slate-600 leading-relaxed">
+          <p className="text-xs text-light-on-surface-variant leading-relaxed">
             {t.rcaPanel.emptySubtitle}
           </p>
         </div>
@@ -122,16 +122,16 @@ export const RCAPanel: React.FC<RCAPanelProps> = ({
           {guideSteps.map((step) => (
             <li
               key={step.num}
-              className="flex items-start gap-2.5 p-2.5 rounded-lg bg-slate-50 border border-slate-200/80"
+              className="flex items-start gap-2.5 p-2.5 rounded-lg bg-light-surface-container-low border border-light-outline-variant"
             >
-              <span className="w-5 h-5 rounded-full bg-indigo-100 text-indigo-700 text-[11px] font-bold flex items-center justify-center shrink-0 mt-0.5">
+              <span className="w-5 h-5 rounded-full bg-light-secondary-container text-light-primary text-[11px] font-bold flex items-center justify-center shrink-0 mt-0.5">
                 {step.num}
               </span>
               <div className="space-y-0.5 min-w-0">
-                <div className="text-xs font-semibold text-slate-800">
+                <div className="text-xs font-semibold text-light-on-surface">
                   {step.title}
                 </div>
-                <p className="text-[11px] text-slate-600 leading-relaxed">
+                <p className="text-[11px] text-light-on-surface-variant leading-relaxed">
                   {step.desc}
                 </p>
               </div>
@@ -142,7 +142,7 @@ export const RCAPanel: React.FC<RCAPanelProps> = ({
         <button
           type="button"
           onClick={handleCreateTask}
-          className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+          className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg bg-light-primary hover:bg-light-primary-container text-white text-xs font-semibold pixel-shadow transition-colors cursor-pointer"
         >
           <Plus className="w-4 h-4" />
           <span>{t.rcaPanel.emptyCtaButton}</span>
@@ -237,9 +237,9 @@ export const RCAPanel: React.FC<RCAPanelProps> = ({
         <div
           className={`rounded-xl border p-3.5 text-xs space-y-1.5 ${
             vb.auto_rollback
-              ? 'bg-rose-50 border-rose-200 text-rose-900'
+              ? 'bg-light-error-container border-light-error text-rose-900'
               : vb.watchdog_verified
-              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+              ? 'bg-success-container border-light-outline-variant text-emerald-900'
               : 'bg-sky-50 border-sky-200 text-sky-900'
           }`}
         >
@@ -252,13 +252,13 @@ export const RCAPanel: React.FC<RCAPanelProps> = ({
                 : t.rcaPanel.watchdogActiveTitle}
             </span>
             {vb.auto_merge?.merged_sha && (
-              <span className="px-1.5 py-0.5 rounded bg-white/70 border border-current/20 font-mono text-[10px]">
+              <span className="px-1.5 py-0.5 rounded bg-light-surface-container-lowest/70 border border-current/20 font-code text-[10px]">
                 sha:{vb.auto_merge.merged_sha.slice(0, 8)}
               </span>
             )}
           </div>
           {vb.auto_rollback && (
-            <p className="text-[11px] font-mono">
+            <p className="text-[11px] font-code">
               Revert SHA: {vb.auto_rollback.revert_sha?.slice(0, 8) || t.common.na} —{' '}
               {vb.auto_rollback.error_title}
             </p>
@@ -274,12 +274,12 @@ export const RCAPanel: React.FC<RCAPanelProps> = ({
       )}
 
       {/* Panel Header, Task Identity & Verification Status */}
-      <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs space-y-3.5">
-        <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
-          <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+      <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-xl p-4 pixel-shadow space-y-3.5">
+        <div className="flex items-center justify-between gap-2 border-b border-light-outline-variant/40 pb-2.5">
+          <h2 className="text-xs font-semibold uppercase tracking-wide text-light-on-surface-variant">
             {t.rcaPanel.panelTitle}
           </h2>
-          <span className="text-[11px] font-mono text-slate-400">
+          <span className="text-[11px] font-code text-light-on-surface-variant">
             #T-{shortTaskId}
           </span>
         </div>
@@ -294,26 +294,26 @@ export const RCAPanel: React.FC<RCAPanelProps> = ({
               {statusLabel}
             </span>
             {isSentry && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-rose-50 border border-rose-200 text-rose-700">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-light-error-container border border-light-error text-light-error">
                 <AlertCircle className="w-3 h-3" />
                 {t.rcaPanel.sentryAlertBadge}
               </span>
             )}
           </div>
 
-          <h3 className="text-sm font-bold text-slate-900 leading-snug">
+          <h3 className="text-sm font-bold text-light-on-surface leading-snug">
             {task.title}
           </h3>
 
-          <div className="flex items-center gap-2 flex-wrap text-xs font-mono text-slate-600">
-            <span className="text-slate-500 inline-flex items-center gap-1">
+          <div className="flex items-center gap-2 flex-wrap text-xs font-code text-light-on-surface-variant">
+            <span className="text-light-on-surface-variant inline-flex items-center gap-1">
               <FileCode className="w-3.5 h-3.5" />
               {repoName}
             </span>
             {actualBranch && (
               <>
-                <span className="text-slate-300">/</span>
-                <span className="inline-flex items-center gap-1 text-emerald-700 font-medium bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200">
+                <span className="text-light-on-surface-variant/60">/</span>
+                <span className="inline-flex items-center gap-1 text-on-success-container font-medium bg-success-container px-1.5 py-0.5 rounded border border-light-outline-variant">
                   <GitBranch className="w-3 h-3" />
                   {actualBranch}
                 </span>
@@ -324,51 +324,51 @@ export const RCAPanel: React.FC<RCAPanelProps> = ({
 
         {/* Verification Score (Only shown when patch has real verification) */}
         {hasVerifiedPatch ? (
-          <div className="p-3 bg-slate-50/80 border border-slate-200 rounded-lg space-y-2.5">
+          <div className="p-3 bg-light-surface-container-low border border-light-outline-variant rounded-lg space-y-2.5">
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
-                <ShieldCheck className="w-4 h-4 text-emerald-600" />
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-light-on-surface">
+                <ShieldCheck className="w-4 h-4 text-success" />
                 <span>{t.rcaPanel.confidenceScore}</span>
                 <InfoTooltip text={t.rcaPanel.confidenceTooltip} />
               </div>
-              <span className="text-xs font-mono font-bold text-emerald-700">
+              <span className="text-xs font-code font-bold text-on-success-container">
                 {format(t.rcaPanel.verifiedBadge, { score: displayScore })}
               </span>
             </div>
 
             {vb && (
               <>
-                <div className="h-2 bg-slate-200 rounded-full overflow-hidden flex">
+                <div className="h-2 bg-light-surface-container-high rounded-full overflow-hidden flex">
                   <div
-                    className="bg-emerald-500 h-full transition-all duration-300"
+                    className="bg-success-container0 h-full transition-all duration-300"
                     style={{ width: `${matchScore}%` }}
                     title={format(t.rcaPanel.matchScoreDynamic, { score: matchScore })}
                   />
                   <div
-                    className="bg-indigo-500 h-full transition-all duration-300"
+                    className="bg-light-secondary-container0 h-full transition-all duration-300"
                     style={{ width: `${astScore}%` }}
                     title={format(t.rcaPanel.astScoreDynamic, { score: astScore })}
                   />
                   <div
-                    className="bg-amber-500 h-full transition-all duration-300"
+                    className="bg-warning-container0 h-full transition-all duration-300"
                     style={{ width: `${safetyScore}%` }}
                     title={format(t.rcaPanel.safetyScoreDynamic, { score: safetyScore })}
                   />
                 </div>
 
-                <div className="flex items-center justify-between text-[11px] text-slate-600 pt-0.5 flex-wrap gap-x-3 gap-y-1">
+                <div className="flex items-center justify-between text-[11px] text-light-on-surface-variant pt-0.5 flex-wrap gap-x-3 gap-y-1">
                   <span className="inline-flex items-center gap-1">
-                    <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                    <span className="w-2 h-2 rounded-full bg-success-container0" />
                     <span>{format(t.rcaPanel.matchScoreDynamic, { score: matchScore })}</span>
                     <InfoTooltip text={t.rcaPanel.matchScoreTooltip} />
                   </span>
                   <span className="inline-flex items-center gap-1">
-                    <span className="w-2 h-2 rounded-full bg-indigo-500" />
+                    <span className="w-2 h-2 rounded-full bg-light-secondary-container0" />
                     <span>{format(t.rcaPanel.astScoreDynamic, { score: astScore })}</span>
                     <InfoTooltip text={t.rcaPanel.astScoreTooltip} />
                   </span>
                   <span className="inline-flex items-center gap-1">
-                    <span className="w-2 h-2 rounded-full bg-amber-500" />
+                    <span className="w-2 h-2 rounded-full bg-warning-container0" />
                     <span>{format(t.rcaPanel.safetyScoreDynamic, { score: safetyScore })}</span>
                     <InfoTooltip text={t.rcaPanel.safetyScoreTooltip} />
                   </span>
@@ -377,13 +377,13 @@ export const RCAPanel: React.FC<RCAPanelProps> = ({
             )}
           </div>
         ) : (
-          <div className="p-3 bg-slate-50 border border-slate-200/80 rounded-lg flex items-start gap-2.5">
-            <Clock className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
+          <div className="p-3 bg-light-surface-container-low border border-light-outline-variant rounded-lg flex items-start gap-2.5">
+            <Clock className="w-4 h-4 text-light-on-surface-variant shrink-0 mt-0.5" />
             <div className="space-y-0.5">
-              <div className="text-xs font-semibold text-slate-700">
+              <div className="text-xs font-semibold text-light-on-surface">
                 {t.rcaPanel.verificationPendingTitle}
               </div>
-              <p className="text-xs text-slate-500 leading-relaxed">
+              <p className="text-xs text-light-on-surface-variant leading-relaxed">
                 {verificationPendingMessage}
               </p>
             </div>
@@ -392,27 +392,27 @@ export const RCAPanel: React.FC<RCAPanelProps> = ({
       </div>
 
       {/* Root Cause Summary Card */}
-      <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs space-y-2">
-        <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
-          <FileText className="w-4 h-4 text-indigo-600" />
+      <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-xl p-4 pixel-shadow space-y-2">
+        <div className="flex items-center gap-1.5 text-xs font-semibold text-light-on-surface">
+          <FileText className="w-4 h-4 text-light-primary" />
           <span>{t.rcaPanel.synthesizedRcaTitle}</span>
           <InfoTooltip text={t.rcaPanel.synthesizedRcaTooltip} />
         </div>
 
-        <p className="text-xs text-slate-700 leading-relaxed">{summary}</p>
+        <p className="text-xs text-light-on-surface leading-relaxed">{summary}</p>
       </div>
 
       {/* Real Verification Details & Affected Files (Only shown when real data exists) */}
       {showVerificationDetailsCard && (
-        <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs space-y-3">
-          <div className="text-xs font-semibold text-slate-800">
+        <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-xl p-4 pixel-shadow space-y-3">
+          <div className="text-xs font-semibold text-light-on-surface">
             {t.rcaPanel.verificationDetailsTitle}
           </div>
 
           {checksLabel && (
-            <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-lg flex items-center justify-between text-xs">
-              <span className="text-slate-600">{t.rcaPanel.automatedChecks}</span>
-              <span className="font-mono font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+            <div className="p-2.5 bg-light-surface-container-low border border-light-outline-variant rounded-lg flex items-center justify-between text-xs">
+              <span className="text-light-on-surface-variant">{t.rcaPanel.automatedChecks}</span>
+              <span className="font-code font-semibold text-on-success-container bg-success-container px-2 py-0.5 rounded border border-light-outline-variant">
                 {checksLabel}
               </span>
             </div>
@@ -420,8 +420,8 @@ export const RCAPanel: React.FC<RCAPanelProps> = ({
 
           {affectedFilesList.length > 0 && (
             <div className="space-y-1.5">
-              <div className="flex items-center gap-1.5 text-xs text-slate-600">
-                <Shield className="w-3.5 h-3.5 text-indigo-600" />
+              <div className="flex items-center gap-1.5 text-xs text-light-on-surface-variant">
+                <Shield className="w-3.5 h-3.5 text-light-primary" />
                 <span>{t.rcaPanel.affectedFiles}</span>
                 <InfoTooltip text={t.rcaPanel.affectedFilesTooltip} />
               </div>
@@ -429,7 +429,7 @@ export const RCAPanel: React.FC<RCAPanelProps> = ({
                 {affectedFilesList.map((filePath) => (
                   <li
                     key={filePath}
-                    className="font-mono text-[11px] text-slate-700 bg-slate-50 px-2.5 py-1 rounded border border-slate-200 truncate"
+                    className="font-code text-[11px] text-light-on-surface bg-light-surface-container-low px-2.5 py-1 rounded border border-light-outline-variant truncate"
                     title={filePath}
                   >
                     {filePath}
@@ -440,9 +440,9 @@ export const RCAPanel: React.FC<RCAPanelProps> = ({
           )}
 
           {vb?.error_message && (
-            <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800 space-y-1">
+            <div className="p-2.5 rounded-lg bg-light-error-container border border-light-error text-xs text-light-on-error-container space-y-1">
               <div className="font-semibold">{t.rcaPanel.verificationErrorLabel}</div>
-              <p className="text-[11px] font-mono break-words">{vb.error_message}</p>
+              <p className="text-[11px] font-code break-words">{vb.error_message}</p>
             </div>
           )}
         </div>
@@ -451,20 +451,20 @@ export const RCAPanel: React.FC<RCAPanelProps> = ({
       {/* QA Reviewer Card */}
       {vb?.qa_review && (
         <div
-          className={`bg-white border rounded-xl p-4 shadow-xs space-y-3 ${
+          className={`bg-light-surface-container-lowest border rounded-xl p-4 pixel-shadow space-y-3 ${
             vb.qa_review.verdict === 'changes_requested'
-              ? 'border-rose-300'
+              ? 'border-light-error'
               : vb.qa_review.verdict === 'approved_with_warnings'
-              ? 'border-amber-300'
-              : 'border-emerald-200'
+              ? 'border-light-outline-variant'
+              : 'border-light-outline-variant'
           }`}
         >
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-light-on-surface">
               {vb.qa_review.verdict === 'changes_requested' ? (
-                <ShieldAlert className="w-4 h-4 text-rose-600" />
+                <ShieldAlert className="w-4 h-4 text-light-error" />
               ) : (
-                <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                <ShieldCheck className="w-4 h-4 text-success" />
               )}
               <span>{t.rcaPanel.qaGatekeeperTitle}</span>
               <InfoTooltip text={t.rcaPanel.qaGatekeeperTooltip} />
@@ -472,10 +472,10 @@ export const RCAPanel: React.FC<RCAPanelProps> = ({
             <span
               className={`px-2 py-0.5 rounded-md text-[11px] font-semibold border ${
                 vb.qa_review.verdict === 'changes_requested'
-                  ? 'bg-rose-50 text-rose-700 border-rose-200'
+                  ? 'bg-light-error-container text-light-error border-light-error'
                   : vb.qa_review.verdict === 'approved_with_warnings'
-                  ? 'bg-amber-50 text-amber-800 border-amber-200'
-                  : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                  ? 'bg-warning-container text-on-warning-container border-light-outline-variant'
+                  : 'bg-success-container text-on-success-container border-light-outline-variant'
               }`}
             >
               {vb.qa_review.verdict === 'changes_requested'
@@ -497,8 +497,8 @@ export const RCAPanel: React.FC<RCAPanelProps> = ({
                 key={item.label}
                 className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border ${
                   item.ok
-                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                    : 'bg-amber-50 text-amber-800 border-amber-200'
+                    ? 'bg-success-container text-on-success-container border-light-outline-variant'
+                    : 'bg-warning-container text-on-warning-container border-light-outline-variant'
                 }`}
               >
                 {item.ok ? (
@@ -512,7 +512,7 @@ export const RCAPanel: React.FC<RCAPanelProps> = ({
           </div>
 
           {vb.qa_review.findings.length > 0 && (
-            <ul className="space-y-1 text-xs text-slate-700">
+            <ul className="space-y-1 text-xs text-light-on-surface">
               {vb.qa_review.findings.map((finding, idx) => (
                 <li key={idx} className="leading-relaxed">
                   • {finding}
@@ -522,11 +522,11 @@ export const RCAPanel: React.FC<RCAPanelProps> = ({
           )}
 
           {vb.qa_review.suggested_tests.length > 0 && (
-            <div className="pt-2 border-t border-slate-100 space-y-1.5">
-              <div className="text-[11px] font-semibold text-slate-600">
+            <div className="pt-2 border-t border-light-outline-variant/40 space-y-1.5">
+              <div className="text-[11px] font-semibold text-light-on-surface-variant">
                 {t.rcaPanel.qaSuggestedTests}
               </div>
-              <ul className="space-y-1 text-[11px] font-mono text-slate-700 bg-slate-50 p-2.5 rounded-lg border border-slate-200">
+              <ul className="space-y-1 text-[11px] font-code text-light-on-surface bg-light-surface-container-low p-2.5 rounded-lg border border-light-outline-variant">
                 {vb.qa_review.suggested_tests.map((testItem, idx) => (
                   <li key={idx} className="leading-relaxed">
                     {idx + 1}. {testItem}
@@ -539,28 +539,28 @@ export const RCAPanel: React.FC<RCAPanelProps> = ({
       )}
 
       {/* Collapsible Diagnostics: AI Step History with expandable JSON inputs */}
-      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs">
+      <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-xl overflow-hidden pixel-shadow">
         <button
           type="button"
           onClick={() => setIsTraceOpen(!isTraceOpen)}
-          className="w-full px-4 py-2.5 bg-slate-50 hover:bg-slate-100/80 flex items-center justify-between text-xs font-semibold text-slate-800 transition-colors cursor-pointer"
+          className="w-full px-4 py-2.5 bg-light-surface-container-low hover:bg-light-surface-container/80 flex items-center justify-between text-xs font-semibold text-light-on-surface transition-colors cursor-pointer"
         >
           <span className="flex items-center gap-2">
-            <Activity className="w-3.5 h-3.5 text-indigo-600" />
+            <Activity className="w-3.5 h-3.5 text-light-primary" />
             <span>{format(t.rcaPanel.agentToolTraceTitle, { count: logs.length })}</span>
             <InfoTooltip text={t.rcaPanel.agentToolTraceTooltip} />
           </span>
           {isTraceOpen ? (
-            <ChevronDown className="w-4 h-4 text-slate-400" />
+            <ChevronDown className="w-4 h-4 text-light-on-surface-variant" />
           ) : (
-            <ChevronRight className="w-4 h-4 text-slate-400" />
+            <ChevronRight className="w-4 h-4 text-light-on-surface-variant" />
           )}
         </button>
 
         {isTraceOpen && (
-          <div className="p-3 space-y-2 bg-slate-50/50 border-t border-slate-200">
+          <div className="p-3 space-y-2 bg-light-surface-container-low border-t border-light-outline-variant">
             {logs.length === 0 ? (
-              <p className="text-xs text-slate-500">
+              <p className="text-xs text-light-on-surface-variant">
                 {t.rcaPanel.noToolsRecorded}
               </p>
             ) : (
@@ -572,13 +572,13 @@ export const RCAPanel: React.FC<RCAPanelProps> = ({
                 return (
                   <div
                     key={log.id}
-                    className="p-2.5 bg-white border border-slate-200 rounded-lg text-xs"
+                    className="p-2.5 bg-light-surface-container-lowest border border-light-outline-variant rounded-lg text-xs"
                   >
-                    <div className="flex items-center justify-between gap-2 text-slate-500 text-[11px]">
-                      <span className="font-mono font-semibold text-indigo-700">
+                    <div className="flex items-center justify-between gap-2 text-light-on-surface-variant text-[11px]">
+                      <span className="font-code font-semibold text-light-primary">
                         {t.common.step} #{log.step_number}: {log.tool_name}
                       </span>
-                      <span className="font-mono text-[10px]">
+                      <span className="font-code text-[10px]">
                         {new Date(log.created_at).toLocaleTimeString()}
                       </span>
                     </div>
@@ -590,21 +590,21 @@ export const RCAPanel: React.FC<RCAPanelProps> = ({
                       className="mt-1.5 w-full text-left group cursor-pointer"
                     >
                       {isExpanded ? (
-                        <pre className="p-2 rounded bg-slate-50 border border-slate-200 text-[11px] font-mono text-slate-800 whitespace-pre-wrap break-all overflow-x-auto">
+                        <pre className="p-2 rounded bg-light-surface-container-low border border-light-outline-variant text-[11px] font-code text-light-on-surface whitespace-pre-wrap break-all overflow-x-auto">
                           {formattedInput}
                         </pre>
                       ) : (
-                        <div className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-slate-50 group-hover:bg-slate-100 border border-slate-200/80 transition-colors">
-                          <span className="text-slate-700 text-[11px] font-mono truncate">
+                        <div className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-light-surface-container-low group-hover:bg-light-surface-container border border-light-outline-variant transition-colors">
+                          <span className="text-light-on-surface text-[11px] font-code truncate">
                             {compactInput}
                           </span>
-                          <span className="text-[10px] font-medium text-indigo-600 shrink-0">
+                          <span className="text-[10px] font-medium text-light-primary shrink-0">
                             {t.rcaPanel.expandDetail}
                           </span>
                         </div>
                       )}
                       {isExpanded && (
-                        <span className="inline-block mt-1 text-[10px] font-medium text-indigo-600">
+                        <span className="inline-block mt-1 text-[10px] font-medium text-light-primary">
                           {t.rcaPanel.collapseDetail}
                         </span>
                       )}

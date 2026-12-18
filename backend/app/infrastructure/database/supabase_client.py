@@ -17,6 +17,8 @@ run without 500 errors.
 import json
 import logging
 import os
+import sys
+import tempfile
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Optional, cast
@@ -33,8 +35,14 @@ from app.domain.task_log import TaskLogEntry
 
 logger = logging.getLogger(__name__)
 
-# Persistent local fallback storage file (use /tmp on read-only Vercel serverless FS)
-if os.environ.get("VERCEL") or os.environ.get("VERCEL_ENV"):
+
+class DatabasePersistenceError(RuntimeError):
+    """Raised when a write operation fails against an active Supabase database."""
+
+# Persistent local fallback storage file (isolated during unit tests, /tmp on read-only Vercel FS)
+if "unittest" in sys.modules or "pytest" in sys.modules or os.environ.get("TESTING") == "1":
+    _DB_FILE_PATH = os.path.join(tempfile.gettempdir(), "virtual_dev_team_test_db.json")
+elif os.environ.get("VERCEL") or os.environ.get("VERCEL_ENV"):
     _DB_FILE_PATH = "/tmp/local_db.json"
 else:
     _DB_FILE_PATH = os.path.abspath(
@@ -280,13 +288,20 @@ class SupabaseClient:
                 # Retry without newer optional column (autonomy_level) if remote DB schema isn't migrated yet
                 legacy_payload = {k: v for k, v in payload.items() if k != "autonomy_level"}
                 try:
+                    logger.warning(
+                        "Supabase create_project failed with autonomy_level (%s); retrying without autonomy_level.",
+                        e,
+                    )
                     res = self._client.table("projects").insert(legacy_payload).execute()
                     if res.data and len(res.data) > 0:
                         merged = dict(cast(dict[str, Any], res.data[0]))
                         merged.setdefault("autonomy_level", project.autonomy_level.value)
                         record = ProjectRecord(**merged)
-                except Exception:
-                    logger.warning("Supabase create_project failed, using local memory: %s", e)
+                except Exception as retry_err:
+                    logger.error("Supabase create_project failed permanently: %s", retry_err)
+                    raise DatabasePersistenceError(
+                        f"Failed to persist project '{project.repo_full_name}' to Supabase: {retry_err}"
+                    ) from retry_err
 
         self._mem_projects[record.id] = record
         SupabaseClient._persist_to_file()
@@ -313,14 +328,17 @@ class SupabaseClient:
         return None
 
     def list_projects(self) -> list[ProjectRecord]:
-        """List all registered projects ordered by creation date."""
+        """List all registered projects ordered by creation date, merging unsynced local records."""
         if self._client and not SupabaseClient._offline_mode:
             try:
                 res = self._client.table("projects").select("*").order("created_at", desc=False).execute()
                 records = [ProjectRecord(**cast(dict[str, Any], row)) for row in (res.data or [])]
+                remote_ids = {r.id for r in records}
                 for r in records:
                     self._mem_projects[r.id] = r
-                return records
+                # Keep locally-saved fallback projects visible alongside Supabase records
+                local_only = [p for pid, p in self._mem_projects.items() if pid not in remote_ids]
+                return sorted(records + local_only, key=lambda p: p.created_at)
             except Exception as e:
                 logger.warning("Supabase list_projects failed, using local memory: %s", e)
         return sorted(self._mem_projects.values(), key=lambda p: p.created_at)
@@ -336,11 +354,28 @@ class SupabaseClient:
         updated = existing.model_copy(update=updates)
 
         if self._client and not SupabaseClient._offline_mode:
+            db_updates = updated.model_dump(mode="json")
             try:
-                db_updates = updated.model_dump(mode="json")
                 self._client.table("projects").update(db_updates).eq("id", project_id).execute()
             except Exception as e:
-                logger.warning("Supabase update_project failed, using local memory: %s", e)
+                if "autonomy_level" in db_updates:
+                    legacy_updates = {k: v for k, v in db_updates.items() if k != "autonomy_level"}
+                    try:
+                        logger.warning(
+                            "Supabase update_project failed with autonomy_level (%s); retrying without autonomy_level.",
+                            e,
+                        )
+                        self._client.table("projects").update(legacy_updates).eq("id", project_id).execute()
+                    except Exception as retry_err:
+                        logger.error("Supabase update_project failed permanently: %s", retry_err)
+                        raise DatabasePersistenceError(
+                            f"Failed to update project '{project_id}' in Supabase: {retry_err}"
+                        ) from retry_err
+                else:
+                    logger.error("Supabase update_project failed permanently: %s", e)
+                    raise DatabasePersistenceError(
+                        f"Failed to update project '{project_id}' in Supabase: {e}"
+                    ) from e
 
         self._mem_projects[project_id] = updated
         SupabaseClient._persist_to_file()
@@ -442,8 +477,7 @@ class SupabaseClient:
                         SupabaseClient._persist_to_file()
                         return record
                 except Exception:
-                    logger.warning("Supabase create_task failed, falling back to in-memory: %s", e)
-                    SupabaseClient._offline_mode = True
+                    logger.warning("Supabase create_task failed, falling back to local storage for this task: %s", e)
 
         # In-memory creation
         task_id = str(uuid.uuid4())
@@ -503,7 +537,7 @@ class SupabaseClient:
         project_id: Optional[str] = None,
         status: Optional[TaskStatus] = None,
     ) -> list[TaskRecord]:
-        """Fetch tasks ordered by creation date (newest first), optionally scoped by project_id/status."""
+        """Fetch tasks ordered by creation date (newest first), merging unsynced local records."""
         records: list[TaskRecord]
         if self._client and not SupabaseClient._offline_mode:
             try:
@@ -517,12 +551,23 @@ class SupabaseClient:
                     self._merge_local_task_metadata(cast(dict[str, Any], row))
                     for row in (result.data or [])
                 ]
+                remote_ids = {r.id for r in records}
                 for r in records:
                     self._mem_tasks[r.id] = r
-                return records
+
+                # Merge any locally-persisted fallback tasks that haven't synced to Supabase yet
+                local_only = [
+                    t
+                    for tid, t in self._mem_tasks.items()
+                    if tid not in remote_ids
+                    and (not project_id or t.project_id == project_id)
+                    and (not status or t.status == status)
+                ]
+                combined = records + local_only
+                combined.sort(key=lambda t: t.created_at, reverse=True)
+                return combined
             except Exception as e:
                 logger.warning("Supabase list_tasks failed, falling back to memory: %s", e)
-                SupabaseClient._offline_mode = True
 
         # Sort in-memory tasks newest first
         tasks = list(self._mem_tasks.values())
@@ -597,10 +642,10 @@ class SupabaseClient:
                         row_data["verification_breakdown"] = verification_breakdown
                     record = TaskRecord(**row_data)
                     self._mem_tasks[task_id] = record
+                    SupabaseClient._persist_to_file()
                     return record
             except Exception as e:
                 logger.warning("Supabase update_task_status failed, falling back to memory: %s", e)
-                SupabaseClient._offline_mode = True
 
         task = self._mem_tasks.get(task_id)
         if task:

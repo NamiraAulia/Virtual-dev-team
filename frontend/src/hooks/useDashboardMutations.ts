@@ -149,11 +149,18 @@ export function useDashboardMutations({
   const generatePlanMutation = useMutation({
     mutationFn: (taskId: string) =>
       api.generatePlan(taskId, language, selectedModel),
+    onMutate: async (taskId: string) => {
+      qc.setQueryData<TaskDetail | null>(["task", taskId], (old) => {
+        if (!old) return old;
+        return { ...old, task: { ...old.task, status: "exploring" } };
+      });
+    },
     onSuccess: (newPlan, taskId) => {
       qc.setQueryData(["plan", taskId], newPlan);
       invalidateTaskContext(taskId);
     },
-    onError: (err: unknown) => {
+    onError: (err: unknown, taskId) => {
+      invalidateTaskContext(taskId);
       alert(`Generate Plan Error: ${extractErrorMessage(err, "Gagal membuat plan")}`);
     },
   });
@@ -179,8 +186,17 @@ export function useDashboardMutations({
         language,
         selectedModel,
       ),
-    onSuccess: () => invalidateTaskContext(effectiveTaskId),
-    onError: (err: unknown) => {
+    onMutate: async ({ taskId, decision }) => {
+      if (decision === "approve" || decision === "revise") {
+        qc.setQueryData<TaskDetail | null>(["task", taskId], (old) => {
+          if (!old) return old;
+          return { ...old, task: { ...old.task, status: "exploring" } };
+        });
+      }
+    },
+    onSuccess: (_data, vars) => invalidateTaskContext(vars.taskId || effectiveTaskId),
+    onError: (err: unknown, vars) => {
+      invalidateTaskContext(vars.taskId || effectiveTaskId);
       alert(`Decision Error: ${extractErrorMessage(err, "Gagal merekam keputusan")}`);
     },
   });

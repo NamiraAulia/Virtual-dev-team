@@ -1,13 +1,13 @@
 # Project Status Report
 
-**Tanggal:** 2026-12-16  
-**Posisi Tahap:** Mode 1 Critical Thinking Partner (`analysis_only`) & Mode 2 Per-Project Autonomy Policy (`pr_only` Stop-at-PR) Selesai + Seluruh Roadmap Level 4–5 Terverifikasi
+**Tanggal:** 2026-12-17  
+**Posisi Tahap:** Mode 1 (`analysis_only`) & Mode 2 (`pr_only`) Selesai + 2-Way Discord Interactions & Redesign UI/UX Aktif
 
 ## 1. Ringkasan Verifikasi Terbaru
-- **Backend Unit Tests:** `173/173 PASSED` via `SANDBOX_WORKSPACE_DIR="" AUTONOMOUS_MODE=false AUTONOMOUS_AUTO_MERGE=false PYTHONPATH=. python3 -m unittest discover -s tests` (2026-12-16, termasuk `test_critical_analysis_mode.py`, `test_project_autonomy_policy.py`, `test_sandbox_runner.py`, `test_policy_gate.py`, `test_auth_owner.py`, `test_safety_kill_switch.py`, & `test_freepi_openai_compatible.py`).
+- **Backend Unit Tests:** `186/186 PASSED` (`Ran 186 tests in 1.484s`) via `SANDBOX_WORKSPACE_DIR="" AUTONOMOUS_MODE=false AUTONOMOUS_AUTO_MERGE=false PYTHONPATH=. python3 -m unittest discover -s tests` (2026-12-17, termasuk `test_project_persistence.py`, `test_discord_interactions.py`, `test_critical_analysis_mode.py`, `test_project_autonomy_policy.py`, `test_sandbox_runner.py`, `test_policy_gate.py`, `test_auth_owner.py`, `test_safety_kill_switch.py`, & `test_freepi_openai_compatible.py`).
   - Mencakup seluruh suite Fase 0–3, `test_level4_step1.py`, `test_level4_step2.py`, `test_level4_step3_discord.py`, `test_level4_step4_ci_kpi.py`, dan `test_vercel_entrypoint.py` (verifikasi `api/index.py` ASGI app & rute `/api/v1/health`, `/api/v1/kpi/summary`).
-- **Frontend Build:** `PASSED` (`tsc -b && vite build`, 2069 modules transformed, 328ms, 0 warning chunk > 500 kB; main chunk `210.73 kB`).
-  - Chunk utama turun dari `601.00 kB` menjadi `123.24 kB`, terpisah rapi dengan `react-vendor` (`217.91 kB`), `ui-vendor` (`294.42 kB`), serta lazy chunks (`Office2DFullPage`, `KPIModal`, `MorningDigestModal`, `TaskModal`, `SentryModal`).
+- **Frontend Build:** `PASSED` (`tsc -b && vite build`, 2069 modules transformed, 380ms, 0 warning chunk > 500 kB; main `index` chunk `228.21 kB`).
+  - Chunk utama terpisah rapi dengan `react-vendor` (`217.91 kB`), `ui-vendor` (`299.85 kB`), serta lazy chunks (`Office2DFullPage`, `KPIModal`, `MorningDigestModal`, `TaskModal`, `SentryModal`).
   - Catatan: Gunakan Node v22 (`~/.nvm/versions/node/v22.23.2/bin`) karena Rolldown/Vite 8 membutuhkan `node:util.styleText`.
 
 ## 2. Pencapaian Fitur
@@ -37,6 +37,8 @@
   - Menambahkan transparansi fallback (`is_fallback`, `fallback_reason` + banner peringatan di `PlanViewer.tsx`), 3-level code discovery + keyword auto-prefetch di `plan_generator.py`, serta recovery `reasoning_content` + `max_tokens=8192` di `openrouter_engine.py`.
   - Menambahkan pencatatan token Plan Generation untuk Gemini & OpenAI-compatible (FreePI/OpenRouter) ke `StandardPlan` + audit log `token_usage_metrics` (otomatis terhitung di `KPI & Memori` dan tampil sebagai badge token di header `PlanViewer.tsx`), serta merapikan state `analysis_completed` di `ActionControls.tsx` & `RCAPanel.tsx`.
 
+- **2-Way Discord Interactions Aktif:** `POST /api/v1/webhooks/discord` mendukung verifikasi Ed25519, PING handshake, slash commands (`/chat`, `/meeting`, `/approve`, `/revisi`, `/tanya`, `/scan`), dan button interactions (`approve`/`reject`) dengan background followup.
+
 ## 3. Langkah Berikutnya
-- Mode 1 (`analysis_only`) siap langsung dipakai di proyek real harian.
-- Lanjut uji coba live Mode 2 (`pr_only` Stop di Draft PR) pada repo pribadi untuk memverifikasi alur `Scan Repo -> Draft PR` tanpa auto-merge.
+- Jalankan migrasi SQL terbaru ([backend/supabase_schema.sql](file:///Users/it-gaadmin/Downloads/Namira/Case%20study/start/Virtual-dev-team/backend/supabase_schema.sql)) di Supabase SQL Editor agar tabel `projects` & `agent_states` tersedia di DB produksi.
+- Uji coba live Mode 2 (`pr_only` Stop di Draft PR) & 2-way Discord Interactions pada repo pribadi.

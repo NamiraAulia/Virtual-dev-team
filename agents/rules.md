@@ -3,7 +3,7 @@
 Aturan wajib setiap agent saat bekerja di repositori `Virtual-dev-team`.
 
 ## 1. Prinsip Inti
-- **AI mengusulkan, manusia memutuskan:** Jangan pernah commit/push/merge otomatis ke repositori target tanpa approval eksplisit pemilik proyek.
+- **AI mengusulkan, manusia memutuskan:** Jangan pernah commit/push/merge otomatis ke repositori target tanpa approval eksplisit pemilik proyek, kecuali seluruh guardrail otonom (`AUTONOMOUS_MODE=true`, `autonomy_level` project mengizinkan, `policy_decision="auto_approve"`, dan `safety_guard` lolos) terpenuhi.
 - **Read-Only by Default:** Fase analisis hanya boleh membaca file/struktur kode; mutasi hanya setelah keputusan `approved`.
 - **Minimal Diff:** Ubah hanya baris yang relevan. Jangan refactor kode tidak terkait.
 

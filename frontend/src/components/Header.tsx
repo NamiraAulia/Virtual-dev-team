@@ -7,6 +7,9 @@ import {
   OctagonAlert,
   ShieldCheck,
   Menu,
+  Sun,
+  BarChart3,
+  Radio,
 } from 'lucide-react';
 import { api, type SafetyStatusResponse } from '../api/client';
 import { useAuth } from '../context/AuthContext';
@@ -73,42 +76,41 @@ export const Header: React.FC<HeaderProps> = ({
   };
 
   return (
-    <header className="bg-white border-b border-slate-200 px-6 py-3 flex items-center justify-between sticky top-0 z-20 shadow-xs">
+    <header className="sticky top-0 z-20 bg-light-surface-container-lowest border-b-2 border-light-outline-variant px-6 py-3 flex flex-wrap items-center justify-between gap-3">
       {/* Left: Mobile Menu Toggle, Active Repo & Backend Status */}
-      <div className="flex items-center gap-3 flex-wrap">
+      <div className="flex items-center gap-2.5 flex-wrap">
         {onMenuClick && (
           <button
             type="button"
             onClick={onMenuClick}
-            className="lg:hidden p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-colors cursor-pointer"
+            className="lg:hidden p-1.5 bg-light-surface-container-low border border-light-outline-variant text-light-on-surface hover:bg-light-surface-container transition-colors cursor-pointer"
             title={t.sidebar.openMenuTooltip}
             aria-label={t.sidebar.openMenuTooltip}
           >
             <Menu className="w-4 h-4" />
           </button>
         )}
-        <div className="hidden sm:flex items-center gap-1.5 px-3 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs font-mono text-slate-700">
-          <FolderGit2 className="w-3.5 h-3.5 text-slate-500" />
-          <span className="font-semibold text-slate-900">{t.header.repoLabel}</span>
+
+        <div className="hidden sm:flex items-center gap-1.5 px-3 py-1 bg-light-surface-container-low border border-light-outline-variant text-xs font-code text-light-on-surface">
+          <FolderGit2 className="w-3.5 h-3.5 text-light-on-surface-variant" />
+          <span className="font-bold">{t.header.repoLabel}</span>
           <span>{activeRepo}</span>
         </div>
 
         {/* Backend Online Status Pill */}
         <div
-          className={`hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-mono ${
+          className={`hidden md:flex items-center gap-1.5 px-2.5 py-1 border border-light-outline-variant font-label text-[11px] ${
             isBackendConnected
-              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-              : 'bg-rose-50 border-rose-200 text-rose-800'
+              ? 'bg-success-container text-on-success-container'
+              : 'bg-light-error-container text-light-on-error-container'
           }`}
         >
           <span
-            className={`w-2 h-2 rounded-full ${
-              isBackendConnected ? 'bg-emerald-500' : 'bg-rose-500'
+            className={`w-2 h-2 ${
+              isBackendConnected ? 'bg-success anim-pixel-blink' : 'bg-light-error'
             }`}
           />
-          <span className="font-semibold">
-            {isBackendConnected ? t.common.fastApiOnline : t.common.fastApiOffline}
-          </span>
+          <span>{isBackendConnected ? t.common.fastApiOnline : t.common.fastApiOffline}</span>
         </div>
 
         {safety && (
@@ -123,14 +125,14 @@ export const Header: React.FC<HeaderProps> = ({
                   ? t.safety.clickToRelease
                   : `${t.safety.clickToEngage} ($${safety.daily_cost_usd.toFixed(4)} / $${safety.daily_budget_usd.toFixed(2)})`
             }
-            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-mono font-bold transition-all cursor-pointer disabled:cursor-not-allowed ${
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 border border-light-outline-variant font-label text-[11px] transition-colors cursor-pointer disabled:cursor-not-allowed ${
               safety.kill_switch_engaged
-                ? 'bg-rose-600 text-white border-rose-700 shadow-xs'
+                ? 'bg-light-error text-light-on-error pixel-shadow'
                 : safety.budget_tripped
-                  ? 'bg-amber-100 text-amber-900 border-amber-300'
+                  ? 'bg-warning-container text-on-warning-container'
                   : safety.autonomous_mode
-                    ? 'bg-emerald-50 hover:bg-rose-50 text-emerald-800 hover:text-rose-700 border-emerald-300'
-                    : 'bg-slate-100 hover:bg-rose-50 text-slate-700 hover:text-rose-700 border-slate-200'
+                    ? 'bg-success-container text-on-success-container hover:bg-light-error-container hover:text-light-on-error-container'
+                    : 'bg-light-surface-container text-light-on-surface hover:bg-light-error-container hover:text-light-on-error-container'
             }`}
           >
             <OctagonAlert className="w-3.5 h-3.5" />
@@ -151,66 +153,73 @@ export const Header: React.FC<HeaderProps> = ({
           safety.autonomous_auto_merge &&
           !safety.kill_switch_engaged &&
           !safety.budget_tripped && (
-            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-800 text-[11px] font-mono font-bold">
-              <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 animate-pulse" />
+            <span className="inline-flex items-center gap-1 px-2 py-1 border border-light-outline-variant bg-light-secondary-container text-light-on-secondary-container text-[11px] font-label">
+              <span className="w-1.5 h-1.5 bg-light-primary anim-pixel-blink" />
               {t.safety.autoMergeActiveLabel}
             </span>
           )}
       </div>
 
-      {/* Right: Sentry Webhook, Morning Digest, Language Switcher, & New Task Button */}
-      <div className="flex items-center gap-2.5 flex-wrap">
+      {/* Right: Morning Digest, KPI, Sentry, Language Switcher, New Task & Auth */}
+      <div className="flex items-center gap-2 flex-wrap">
         {onMorningDigestClick && (
           <button
+            type="button"
             onClick={onMorningDigestClick}
-            className="flex items-center gap-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 px-3 py-1.5 rounded-lg text-xs font-medium transition-all shadow-xs cursor-pointer"
+            className="inline-flex items-center gap-1.5 bg-light-surface-container-low hover:bg-light-secondary-container text-light-on-surface border border-light-outline-variant px-3 py-1.5 font-label text-[11px] transition-colors cursor-pointer"
             title={t.header.morningDigestTooltip}
           >
-            <span>🌅 {t.header.morningDigestBtn}</span>
+            <Sun className="w-3.5 h-3.5 text-light-tertiary" />
+            <span>{t.header.morningDigestBtn}</span>
           </button>
         )}
 
         {onKPIClick && (
           <button
+            type="button"
             onClick={onKPIClick}
-            className="flex items-center gap-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 px-3 py-1.5 rounded-lg text-xs font-medium transition-all shadow-xs cursor-pointer"
+            className="inline-flex items-center gap-1.5 bg-light-surface-container-low hover:bg-light-surface-container text-light-on-surface border border-light-outline-variant px-3 py-1.5 font-label text-[11px] transition-colors cursor-pointer"
             title={t.kpi.title}
           >
-            <span>📊 {t.kpi.buttonLabel}</span>
+            <BarChart3 className="w-3.5 h-3.5 text-light-primary" />
+            <span>{t.kpi.buttonLabel}</span>
           </button>
         )}
 
         {onSentryClick && (
           <button
+            type="button"
             onClick={onSentryClick}
-            className="flex items-center gap-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 px-3 py-1.5 rounded-lg text-xs font-medium transition-all shadow-xs cursor-pointer"
+            className="inline-flex items-center gap-1.5 bg-light-error-container hover:bg-light-error hover:text-light-on-error text-light-on-error-container border border-light-outline-variant px-3 py-1.5 font-label text-[11px] transition-colors cursor-pointer"
             title={t.header.sentryWebhookTooltip}
           >
-            <span className="w-1.5 h-1.5 rounded-full bg-rose-600" />
+            <Radio className="w-3.5 h-3.5" />
             <span>{t.header.sentryWebhookBtn}</span>
           </button>
         )}
 
-        {/* Language Switcher Pill */}
-        <div className="flex items-center bg-slate-100 p-1 rounded-lg border border-slate-200 text-xs font-mono">
-          <Languages className="w-3.5 h-3.5 text-slate-500 ml-1 mr-1.5" />
+        {/* Language Switcher */}
+        <div className="flex items-center bg-light-surface-container-low p-0.5 border border-light-outline-variant font-label text-[11px]">
+          <Languages className="w-3.5 h-3.5 text-light-on-surface-variant ml-1.5 mr-1" />
           <button
+            type="button"
             onClick={() => setLanguage('id')}
-            className={`px-2 py-0.5 rounded text-[11px] font-bold transition-all cursor-pointer ${
+            className={`px-2 py-1 transition-colors cursor-pointer ${
               language === 'id'
-                ? 'bg-white text-indigo-700 shadow-xs border border-slate-200/80'
-                : 'text-slate-500 hover:text-slate-900'
+                ? 'bg-light-primary text-light-on-primary'
+                : 'text-light-on-surface-variant hover:text-light-on-surface'
             }`}
             title="Bahasa Indonesia"
           >
             ID
           </button>
           <button
+            type="button"
             onClick={() => setLanguage('en')}
-            className={`px-2 py-0.5 rounded text-[11px] font-bold transition-all cursor-pointer ${
+            className={`px-2 py-1 transition-colors cursor-pointer ${
               language === 'en'
-                ? 'bg-white text-indigo-700 shadow-xs border border-slate-200/80'
-                : 'text-slate-500 hover:text-slate-900'
+                ? 'bg-light-primary text-light-on-primary'
+                : 'text-light-on-surface-variant hover:text-light-on-surface'
             }`}
             title="English"
           >
@@ -219,29 +228,35 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
 
         <button
+          type="button"
           onClick={onNewTaskClick}
-          className="flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all shadow-xs hover:shadow-indigo-200/50 cursor-pointer"
+          className="inline-flex items-center gap-1.5 bg-light-primary hover:bg-light-primary-container text-light-on-primary border border-light-outline-variant pixel-shadow px-3.5 py-1.5 font-label text-[11px] transition-colors cursor-pointer"
         >
-          <Plus className="w-4 h-4" />
+          <Plus className="w-3.5 h-3.5" />
           <span>{t.header.newTaskButton}</span>
-          <kbd className="hidden sm:inline-block bg-indigo-700/60 border border-indigo-400/30 text-indigo-100 px-1.5 py-0.2 rounded text-[10px] font-mono font-normal">
+          <kbd className="hidden sm:inline-block bg-light-primary-container border border-light-on-primary/30 text-light-on-primary px-1.5 py-0.5 text-[10px] font-code">
             {t.header.ctrlShortcut}
           </kbd>
         </button>
 
-        {config?.login_required && principal && (
-          <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200 text-xs font-mono text-slate-700">
-            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-            <span className="max-w-[140px] truncate" title={principal.subject}>
-              {principal.kind === 'owner' ? principal.subject : t.auth.apiKeyBadge}
-            </span>
+        {(principal || config?.login_required) && (
+          <div className="flex items-center gap-2">
+            {principal && (
+              <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 bg-light-surface-container border border-light-outline-variant text-xs font-code text-light-on-surface">
+                <ShieldCheck className="w-3.5 h-3.5 text-light-primary shrink-0" />
+                <span className="max-w-[140px] truncate" title={principal.subject}>
+                  {principal.kind === 'owner' ? principal.subject : t.auth.apiKeyBadge}
+                </span>
+              </div>
+            )}
             <button
               type="button"
               onClick={() => void signOut()}
-              className="ml-1 text-slate-500 hover:text-rose-600 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-light-error-container hover:bg-light-error text-light-on-error-container hover:text-light-on-error border border-light-outline-variant font-label text-[11px] transition-colors cursor-pointer"
               title={t.auth.signOut}
             >
               <LogOut className="w-3.5 h-3.5" />
+              <span>{t.auth.signOut}</span>
             </button>
           </div>
         )}

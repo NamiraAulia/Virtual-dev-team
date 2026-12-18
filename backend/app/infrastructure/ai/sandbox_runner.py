@@ -154,8 +154,18 @@ def run_sandbox_tests(
                 error_summary=apply_err,
             )
 
+        if test_command:
+            cmd = list(test_command)
+        elif not (sandbox_path / "tests").is_dir() and (sandbox_path / "backend" / "tests").is_dir():
+            cmd = ["python3", "-m", "unittest", "discover", "-s", "backend/tests", "-t", "backend"]
+        else:
+            cmd = ["python3", "-m", "unittest", "discover", "-s", "tests"]
+
         env = os.environ.copy()
-        env["PYTHONPATH"] = str(sandbox_path)
+        if (sandbox_path / "backend").is_dir() and not (sandbox_path / "tests").is_dir():
+            env["PYTHONPATH"] = str(sandbox_path / "backend")
+        else:
+            env["PYTHONPATH"] = str(sandbox_path)
 
         try:
             proc = subprocess.run(

@@ -109,6 +109,18 @@ class Settings(BaseSettings):
         default=None,
         validation_alias=AliasChoices("discord_webhook_url", "discord_alert_webhook"),
     )
+    discord_public_key: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("discord_public_key"),
+    )
+    discord_application_id: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("discord_application_id", "discord_app_id"),
+    )
+    discord_bot_token: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("discord_bot_token"),
+    )
     cron_secret: Optional[str] = Field(
         default=None,
         validation_alias=AliasChoices("cron_secret"),

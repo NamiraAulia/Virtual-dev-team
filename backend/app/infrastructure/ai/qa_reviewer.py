@@ -148,11 +148,26 @@ def _generate_test_suggestions(
     return suggestions[:5]
 
 
+def _is_placeholder_fallback_patch(patch_set: PatchSet, is_fallback: bool = False) -> bool:
+    """Detect deterministic fallback placeholder patches (e.g. '# Applied ...' comment stubs)."""
+    if is_fallback:
+        return True
+    if patch_set.summary and patch_set.summary.startswith("[Fallback Mode"):
+        return True
+    for action in patch_set.actions:
+        for line in action.replace_block.splitlines():
+            stripped = line.strip()
+            if (stripped.startswith("# Applied ") or stripped.startswith("// Applied ")) and " for: " in stripped:
+                return True
+    return False
+
+
 def review_patch_against_plan(
     patch_set: PatchSet,
     plan: StandardPlan | None = None,
     task: TaskRecord | None = None,
     language: str = "en",
+    is_fallback: bool = False,
 ) -> QAReviewReport:
     """
     Audit a PatchSet against the approved StandardPlan, security rules, and diff hygiene.
@@ -160,6 +175,25 @@ def review_patch_against_plan(
     """
     is_id = language.lower().startswith("id")
     findings: list[str] = []
+
+    if _is_placeholder_fallback_patch(patch_set, is_fallback=is_fallback):
+        findings.append(
+            "Patch ini adalah fallback placeholder karena AI gagal menghasilkan patch kode yang valid. "
+            "Jangan buat PR — klik 'Minta Revisi' atau coba jalankan ulang dengan model AI lain."
+            if is_id
+            else "This patch is a fallback placeholder because live AI failed to produce a valid code patch. "
+            "Do not open a PR — request a revision or retry with another AI model."
+        )
+        return QAReviewReport(
+            passed=False,
+            verdict="changes_requested",
+            qa_score=0.0,
+            plan_alignment_passed=False,
+            security_passed=True,
+            hygiene_passed=False,
+            findings=findings,
+            suggested_tests=_generate_test_suggestions(patch_set, plan, task, language=language),
+        )
 
     # 1. Plan Scope Alignment (40 pts)
     plan_alignment_passed = True

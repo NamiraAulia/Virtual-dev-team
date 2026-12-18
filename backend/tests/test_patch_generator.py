@@ -22,6 +22,7 @@ class TestPatchGeneratorUseCase(unittest.IsolatedAsyncioTestCase):
             supabase_url="https://dummy.supabase.co",
             supabase_service_role_key="test-key",
             target_repo="owner/repo",
+            sandbox_workspace_dir=None,
         )
 
         self.sample_task = TaskRecord(

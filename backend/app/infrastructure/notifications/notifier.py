@@ -24,6 +24,16 @@ COLOR_GREEN = 3066993   # Patch Ready (pass)
 COLOR_AMBER = 15105570  # Patch Ready (needs_attention)
 COLOR_RED = 15158332    # Patch Ready (blocked / security warning)
 COLOR_INDIGO = 5793266  # Morning Digest
+COLOR_PURPLE = 10181046 # Developer / Technical
+
+ROLE_PERSONAS: dict[str, dict[str, Any]] = {
+    "pm": {"username": "PM Agent (Product Manager)", "color": COLOR_BLUE},
+    "developer": {"username": "Dev Agent (Software Engineer)", "color": COLOR_PURPLE},
+    "dev": {"username": "Dev Agent (Software Engineer)", "color": COLOR_PURPLE},
+    "qa": {"username": "QA Agent (Quality Assurance)", "color": COLOR_GREEN},
+    "lead": {"username": "Tech Lead (Consensus)", "color": COLOR_AMBER},
+    "owner": {"username": "Project Owner", "color": COLOR_AMBER},
+}
 
 
 def _truncate(text: str, limit: int) -> str:
@@ -60,6 +70,8 @@ class NotificationService:
         fields: Optional[list[dict[str, Any]]] = None,
         footer_text: str = "Virtual Dev Team • Plan-First Multi-Role",
         webhook_url: Optional[str] = None,
+        username: Optional[str] = None,
+        avatar_url: Optional[str] = None,
     ) -> bool:
         """Send a formatted Discord embed payload via webhook."""
         target_url = self._resolve_webhook_url(webhook_url)
@@ -84,10 +96,12 @@ class NotificationService:
                 for f in fields[:25]
             ]
 
-        payload = {
-            "username": "Virtual Dev Team",
+        payload: dict[str, Any] = {
+            "username": username or "Virtual Dev Team",
             "embeds": [embed],
         }
+        if avatar_url:
+            payload["avatar_url"] = avatar_url
 
         try:
             async with httpx.AsyncClient(timeout=5.0) as client:
@@ -244,6 +258,69 @@ class NotificationService:
             ],
             webhook_url=webhook_url,
         )
+
+    async def send_role_message(
+        self,
+        *,
+        role: str,
+        task_id: str,
+        task_title: str,
+        message: str,
+        subtitle: Optional[str] = None,
+        webhook_url: Optional[str] = None,
+    ) -> bool:
+        """Mirror a role-specific chat or meeting turn to Discord using its persona username."""
+        role_key = role.lower().strip()
+        persona = ROLE_PERSONAS.get(role_key, {"username": f"{role.upper()} Agent", "color": COLOR_BLUE})
+        header = f"#{task_id[:8]} • {task_title}"
+        if subtitle:
+            header = f"{subtitle} | {header}"
+        return await self.send_discord_embed(
+            title=_truncate(header, 256),
+            description=message,
+            color=persona["color"],
+            footer_text=f"Role: {persona['username']} • Virtual Dev Team",
+            webhook_url=webhook_url,
+            username=persona["username"],
+        )
+
+    async def send_meeting_transcript(
+        self,
+        *,
+        task_id: str,
+        task_title: str,
+        topic: str,
+        turns: list[Any],
+        consensus_summary: str,
+        recommended_action: str,
+        webhook_url: Optional[str] = None,
+    ) -> int:
+        """Mirror a full multi-role meeting (PM, Dev, QA, Tech Lead consensus) to Discord."""
+        sent_count = 0
+        for turn in turns:
+            role_val = turn.role.value if hasattr(turn.role, "value") else str(turn.role)
+            ok = await self.send_role_message(
+                role=role_val,
+                task_id=task_id,
+                task_title=task_title,
+                message=turn.statement,
+                subtitle=f"Rapat Putaran {turn.round_number} ({topic[:60]})",
+                webhook_url=webhook_url,
+            )
+            if ok:
+                sent_count += 1
+
+        consensus_ok = await self.send_role_message(
+            role="lead",
+            task_id=task_id,
+            task_title=task_title,
+            message=f"**Konsensus:** {consensus_summary}\n\n**Rekomendasi:** {recommended_action}",
+            subtitle="Kesimpulan Rapat Tim",
+            webhook_url=webhook_url,
+        )
+        if consensus_ok:
+            sent_count += 1
+        return sent_count
 
 
 notifier = NotificationService()

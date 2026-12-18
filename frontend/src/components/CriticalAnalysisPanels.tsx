@@ -18,10 +18,10 @@ interface CriticalAnalysisPanelsProps {
 }
 
 const SEVERITY_BADGE: Record<string, string> = {
-  critical: 'bg-rose-100 text-rose-800 border-rose-300',
-  high: 'bg-amber-100 text-amber-800 border-amber-300',
+  critical: 'bg-light-error-container text-light-on-error-container border-light-error',
+  high: 'bg-warning-container text-on-warning-container border-light-outline-variant',
   medium: 'bg-sky-100 text-sky-800 border-sky-300',
-  low: 'bg-slate-100 text-slate-700 border-slate-300',
+  low: 'bg-light-surface-container text-light-on-surface border-light-outline-variant',
 };
 
 export const CriticalAnalysisPanels: React.FC<CriticalAnalysisPanelsProps> = ({ plan }) => {
@@ -62,17 +62,17 @@ export const CriticalAnalysisPanels: React.FC<CriticalAnalysisPanelsProps> = ({ 
     <div className="space-y-4">
       {/* 1. Critical Questions (Before saying "Yes Sir") */}
       {criticalQuestions.length > 0 && (
-        <div className="bg-white border border-amber-200 rounded-xl p-5 shadow-xs space-y-3">
+        <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-xl p-5 pixel-shadow space-y-3">
           <div className="flex items-center justify-between flex-wrap gap-2">
             <div className="flex items-center gap-2">
-              <div className="w-7 h-7 rounded-lg bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-600">
+              <div className="w-7 h-7 rounded-lg bg-warning-container border border-light-outline-variant flex items-center justify-center text-warning">
                 <MessageCircleQuestion className="w-4 h-4" />
               </div>
               <div>
-                <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider font-mono">
+                <h4 className="text-xs font-bold text-light-on-surface uppercase tracking-wider font-code">
                   {t.criticalAnalysis.criticalQuestionsTitle}
                 </h4>
-                <p className="text-[11px] text-slate-500">
+                <p className="text-[11px] text-light-on-surface-variant">
                   {t.criticalAnalysis.criticalQuestionsSubtitle}
                 </p>
               </div>
@@ -81,11 +81,11 @@ export const CriticalAnalysisPanels: React.FC<CriticalAnalysisPanelsProps> = ({ 
             <button
               type="button"
               onClick={handleCopyQuestions}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[11px] font-semibold transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-warning-container hover:bg-warning-container text-on-warning-container border border-light-outline-variant text-[11px] font-semibold transition-colors cursor-pointer"
             >
               {copiedQuestions ? (
                 <>
-                  <Check className="w-3.5 h-3.5 text-emerald-600" />
+                  <Check className="w-3.5 h-3.5 text-success" />
                   <span>{t.criticalAnalysis.copiedBtn}</span>
                 </>
               ) : (
@@ -101,25 +101,25 @@ export const CriticalAnalysisPanels: React.FC<CriticalAnalysisPanelsProps> = ({ 
             {criticalQuestions.map((cq, idx) => (
               <div
                 key={idx}
-                className="p-3.5 rounded-lg bg-amber-50/40 border border-amber-200/70 space-y-1.5"
+                className="p-3.5 rounded-lg bg-warning-container/60 border border-light-outline-variant space-y-1.5"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded bg-white border border-amber-200 text-amber-800">
+                  <span className="text-[10px] font-code font-bold uppercase px-2 py-0.5 rounded bg-light-surface-container-lowest border border-light-outline-variant text-on-warning-container">
                     {cq.category}
                   </span>
-                  <span className="text-[10px] font-mono text-slate-400">#{idx + 1}</span>
+                  <span className="text-[10px] font-code text-light-on-surface-variant">#{idx + 1}</span>
                 </div>
-                <p className="text-xs font-bold text-slate-900 leading-snug">{cq.question}</p>
+                <p className="text-xs font-bold text-light-on-surface leading-snug">{cq.question}</p>
                 {cq.why_it_matters && (
-                  <p className="text-[11px] text-slate-700 leading-relaxed">
-                    <span className="font-semibold text-slate-900">
+                  <p className="text-[11px] text-light-on-surface leading-relaxed">
+                    <span className="font-semibold text-light-on-surface">
                       {t.criticalAnalysis.whyItMatters}:{' '}
                     </span>
                     {cq.why_it_matters}
                   </p>
                 )}
                 {cq.if_ignored_risk && (
-                  <p className="text-[11px] text-rose-700 leading-relaxed">
+                  <p className="text-[11px] text-light-error leading-relaxed">
                     <span className="font-semibold">{t.criticalAnalysis.ifIgnoredRisk}: </span>
                     {cq.if_ignored_risk}
                   </p>
@@ -134,16 +134,16 @@ export const CriticalAnalysisPanels: React.FC<CriticalAnalysisPanelsProps> = ({ 
       {(businessFlow.length > 0 || blastRadius.length > 0) && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {businessFlow.length > 0 && (
-            <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-xs space-y-3">
+            <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-xl p-5 pixel-shadow space-y-3">
               <div className="flex items-center gap-2">
-                <div className="w-7 h-7 rounded-lg bg-indigo-50 border border-indigo-200 flex items-center justify-center text-indigo-600">
+                <div className="w-7 h-7 rounded-lg bg-light-secondary-container border border-light-outline-variant flex items-center justify-center text-light-primary">
                   <GitBranch className="w-4 h-4" />
                 </div>
                 <div>
-                  <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider font-mono">
+                  <h4 className="text-xs font-bold text-light-on-surface uppercase tracking-wider font-code">
                     {t.criticalAnalysis.businessFlowTitle}
                   </h4>
-                  <p className="text-[11px] text-slate-500">
+                  <p className="text-[11px] text-light-on-surface-variant">
                     {t.criticalAnalysis.businessFlowSubtitle}
                   </p>
                 </div>
@@ -153,23 +153,23 @@ export const CriticalAnalysisPanels: React.FC<CriticalAnalysisPanelsProps> = ({ 
                 {businessFlow.map((step) => (
                   <li
                     key={step.step_number}
-                    className="flex items-start gap-2.5 p-2.5 rounded-lg bg-slate-50 border border-slate-200/70"
+                    className="flex items-start gap-2.5 p-2.5 rounded-lg bg-light-surface-container-low border border-light-outline-variant"
                   >
-                    <span className="w-5 h-5 rounded-full bg-indigo-600 text-white text-[10px] font-bold flex items-center justify-center shrink-0 mt-0.5">
+                    <span className="w-5 h-5 rounded-full bg-light-primary text-white text-[10px] font-bold flex items-center justify-center shrink-0 mt-0.5">
                       {step.step_number}
                     </span>
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex items-center justify-between gap-2 flex-wrap">
-                        <span className="text-[11px] font-bold text-indigo-900">{step.actor}</span>
+                        <span className="text-[11px] font-bold text-light-on-surface">{step.actor}</span>
                         {step.code_ref && (
-                          <code className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-600">
+                          <code className="text-[10px] font-code px-1.5 py-0.5 rounded bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface-variant">
                             {step.code_ref}
                           </code>
                         )}
                       </div>
-                      <p className="text-xs text-slate-800 leading-snug">{step.action}</p>
+                      <p className="text-xs text-light-on-surface leading-snug">{step.action}</p>
                       {step.data_touched && (
-                        <p className="text-[10px] text-slate-500 font-mono">
+                        <p className="text-[10px] text-light-on-surface-variant font-code">
                           {t.criticalAnalysis.dataTouched}: {step.data_touched}
                         </p>
                       )}
@@ -181,16 +181,16 @@ export const CriticalAnalysisPanels: React.FC<CriticalAnalysisPanelsProps> = ({ 
           )}
 
           {blastRadius.length > 0 && (
-            <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-xs space-y-3">
+            <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-xl p-5 pixel-shadow space-y-3">
               <div className="flex items-center gap-2">
-                <div className="w-7 h-7 rounded-lg bg-rose-50 border border-rose-200 flex items-center justify-center text-rose-600">
+                <div className="w-7 h-7 rounded-lg bg-light-error-container border border-light-error flex items-center justify-center text-light-error">
                   <Radar className="w-4 h-4" />
                 </div>
                 <div>
-                  <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider font-mono">
+                  <h4 className="text-xs font-bold text-light-on-surface uppercase tracking-wider font-code">
                     {t.criticalAnalysis.blastRadiusTitle}
                   </h4>
-                  <p className="text-[11px] text-slate-500">
+                  <p className="text-[11px] text-light-on-surface-variant">
                     {t.criticalAnalysis.blastRadiusSubtitle}
                   </p>
                 </div>
@@ -203,27 +203,27 @@ export const CriticalAnalysisPanels: React.FC<CriticalAnalysisPanelsProps> = ({ 
                   return (
                     <div
                       key={idx}
-                      className="p-3 rounded-lg bg-slate-50 border border-slate-200/70 space-y-1.5"
+                      className="p-3 rounded-lg bg-light-surface-container-low border border-light-outline-variant space-y-1.5"
                     >
                       <div className="flex items-center justify-between gap-2 flex-wrap">
-                        <span className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                        <span className="text-xs font-bold text-light-on-surface flex items-center gap-1.5">
                           <AlertTriangle className="w-3.5 h-3.5 text-amber-500 shrink-0" />
                           {item.component}
                         </span>
                         <div className="flex items-center gap-1.5">
-                          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-600">
+                          <span className="text-[10px] font-code px-1.5 py-0.5 rounded bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface-variant">
                             {item.impact_type}
                           </span>
                           <span
-                            className={`text-[10px] font-mono font-bold uppercase px-1.5 py-0.5 rounded border ${sevClass}`}
+                            className={`text-[10px] font-code font-bold uppercase px-1.5 py-0.5 rounded border ${sevClass}`}
                           >
                             {item.severity}
                           </span>
                         </div>
                       </div>
-                      <p className="text-[11px] text-slate-700 leading-relaxed">{item.reason}</p>
+                      <p className="text-[11px] text-light-on-surface leading-relaxed">{item.reason}</p>
                       {item.code_ref && (
-                        <code className="inline-block text-[10px] font-mono px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-600">
+                        <code className="inline-block text-[10px] font-code px-1.5 py-0.5 rounded bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface-variant">
                           {item.code_ref}
                         </code>
                       )}
@@ -238,16 +238,16 @@ export const CriticalAnalysisPanels: React.FC<CriticalAnalysisPanelsProps> = ({ 
 
       {/* 4. Gap Analysis Table (As-Is vs To-Be) */}
       {gapAnalysis.length > 0 && (
-        <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-xs space-y-3">
+        <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-xl p-5 pixel-shadow space-y-3">
           <div className="flex items-center gap-2">
             <div className="w-7 h-7 rounded-lg bg-sky-50 border border-sky-200 flex items-center justify-center text-sky-600">
               <Table2 className="w-4 h-4" />
             </div>
             <div>
-              <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider font-mono">
+              <h4 className="text-xs font-bold text-light-on-surface uppercase tracking-wider font-code">
                 {t.criticalAnalysis.gapAnalysisTitle}
               </h4>
-              <p className="text-[11px] text-slate-500">
+              <p className="text-[11px] text-light-on-surface-variant">
                 {t.criticalAnalysis.gapAnalysisSubtitle}
               </p>
             </div>
@@ -256,7 +256,7 @@ export const CriticalAnalysisPanels: React.FC<CriticalAnalysisPanelsProps> = ({ 
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
-                <tr className="border-b border-slate-200 bg-slate-50 text-[10px] font-mono uppercase text-slate-500">
+                <tr className="border-b border-light-outline-variant bg-light-surface-container-low text-[10px] font-code uppercase text-light-on-surface-variant">
                   <th className="py-2 px-3">{t.criticalAnalysis.colArea}</th>
                   <th className="py-2 px-3">{t.criticalAnalysis.colCurrentState}</th>
                   <th className="py-2 px-3">{t.criticalAnalysis.colTargetState}</th>
@@ -265,33 +265,33 @@ export const CriticalAnalysisPanels: React.FC<CriticalAnalysisPanelsProps> = ({ 
                   <th className="py-2 px-3">{t.criticalAnalysis.colEffort}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-light-outline-variant/40">
                 {gapAnalysis.map((gap, idx) => {
                   const sevClass =
                     SEVERITY_BADGE[gap.severity?.toLowerCase()] || SEVERITY_BADGE.medium;
                   return (
-                    <tr key={idx} className="align-top hover:bg-slate-50/60">
-                      <td className="py-2.5 px-3 font-semibold text-slate-900">
+                    <tr key={idx} className="align-top hover:bg-light-surface-container-low">
+                      <td className="py-2.5 px-3 font-semibold text-light-on-surface">
                         <div>{gap.area}</div>
                         {gap.evidence && (
-                          <code className="inline-block mt-1 text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
+                          <code className="inline-block mt-1 text-[10px] font-code px-1.5 py-0.5 rounded bg-light-surface-container text-light-on-surface-variant">
                             {gap.evidence}
                           </code>
                         )}
                       </td>
-                      <td className="py-2.5 px-3 text-[11px] text-slate-600">{gap.current_state}</td>
-                      <td className="py-2.5 px-3 text-[11px] text-slate-700">{gap.target_state}</td>
-                      <td className="py-2.5 px-3 text-[11px] text-slate-800 font-medium">
+                      <td className="py-2.5 px-3 text-[11px] text-light-on-surface-variant">{gap.current_state}</td>
+                      <td className="py-2.5 px-3 text-[11px] text-light-on-surface">{gap.target_state}</td>
+                      <td className="py-2.5 px-3 text-[11px] text-light-on-surface font-medium">
                         {gap.gap_description}
                       </td>
                       <td className="py-2.5 px-3">
                         <span
-                          className={`text-[10px] font-mono font-bold uppercase px-1.5 py-0.5 rounded border ${sevClass}`}
+                          className={`text-[10px] font-code font-bold uppercase px-1.5 py-0.5 rounded border ${sevClass}`}
                         >
                           {gap.severity}
                         </span>
                       </td>
-                      <td className="py-2.5 px-3 text-[11px] font-mono text-slate-600">
+                      <td className="py-2.5 px-3 text-[11px] font-code text-light-on-surface-variant">
                         {gap.effort}
                       </td>
                     </tr>
@@ -305,24 +305,24 @@ export const CriticalAnalysisPanels: React.FC<CriticalAnalysisPanelsProps> = ({ 
 
       {/* 5. Weighted Decision Matrix */}
       {decisionMatrix && decisionMatrix.criteria?.length > 0 && decisionMatrix.rows?.length > 0 && (
-        <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-xs space-y-3">
+        <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-xl p-5 pixel-shadow space-y-3">
           <div className="flex items-center justify-between flex-wrap gap-2">
             <div className="flex items-center gap-2">
-              <div className="w-7 h-7 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-600">
+              <div className="w-7 h-7 rounded-lg bg-success-container border border-light-outline-variant flex items-center justify-center text-success">
                 <Scale className="w-4 h-4" />
               </div>
               <div>
-                <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider font-mono">
+                <h4 className="text-xs font-bold text-light-on-surface uppercase tracking-wider font-code">
                   {t.criticalAnalysis.decisionMatrixTitle}
                 </h4>
-                <p className="text-[11px] text-slate-500">
+                <p className="text-[11px] text-light-on-surface-variant">
                   {t.criticalAnalysis.decisionMatrixSubtitle}
                 </p>
               </div>
             </div>
             {decisionMatrix.winner && (
-              <span className="inline-flex items-center gap-1 text-[11px] font-mono font-bold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                <Trophy className="w-3.5 h-3.5 text-emerald-600" />
+              <span className="inline-flex items-center gap-1 text-[11px] font-code font-bold px-2.5 py-1 rounded-full bg-success-container text-on-success-container border border-light-outline-variant">
+                <Trophy className="w-3.5 h-3.5 text-success" />
                 {t.criticalAnalysis.winnerLabel}: Option {decisionMatrix.winner}
               </span>
             )}
@@ -331,32 +331,32 @@ export const CriticalAnalysisPanels: React.FC<CriticalAnalysisPanelsProps> = ({ 
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
-                <tr className="border-b border-slate-200 bg-slate-50 text-[10px] font-mono uppercase text-slate-500">
+                <tr className="border-b border-light-outline-variant bg-light-surface-container-low text-[10px] font-code uppercase text-light-on-surface-variant">
                   <th className="py-2 px-3">{t.criticalAnalysis.colOption}</th>
                   {decisionMatrix.criteria.map((c) => (
                     <th key={c.name} className="py-2 px-3 text-center">
                       <div>{c.name}</div>
-                      <span className="text-[9px] text-indigo-600 font-bold">w={c.weight}</span>
+                      <span className="text-[9px] text-light-primary font-bold">w={c.weight}</span>
                     </th>
                   ))}
                   <th className="py-2 px-3 text-center">{t.criticalAnalysis.colWeightedScore}</th>
                   <th className="py-2 px-3">{t.criticalAnalysis.colProsCons}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-light-outline-variant/40">
                 {decisionMatrix.rows.map((row) => {
                   const isWinner = decisionMatrix.winner === row.option_id;
                   const total = decisionMatrix.weighted_totals?.[row.option_id] ?? 0;
                   return (
                     <tr
                       key={row.option_id}
-                      className={isWinner ? 'bg-emerald-50/40' : 'hover:bg-slate-50/60'}
+                      className={isWinner ? 'bg-success-container/40' : 'hover:bg-light-surface-container-low'}
                     >
-                      <td className="py-2.5 px-3 font-mono font-bold text-slate-900">
+                      <td className="py-2.5 px-3 font-code font-bold text-light-on-surface">
                         <span className="inline-flex items-center gap-1.5">
                           Option {row.option_id}
                           {isWinner && (
-                            <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-600 text-white uppercase">
+                            <span className="text-[9px] px-1.5 py-0.5 rounded bg-success text-white uppercase">
                               Top
                             </span>
                           )}
@@ -365,17 +365,17 @@ export const CriticalAnalysisPanels: React.FC<CriticalAnalysisPanelsProps> = ({ 
                       {decisionMatrix.criteria.map((c) => (
                         <td
                           key={c.name}
-                          className="py-2.5 px-3 text-center font-mono text-slate-700"
+                          className="py-2.5 px-3 text-center font-code text-light-on-surface"
                         >
                           {row.scores?.[c.name] ?? '-'} / 5
                         </td>
                       ))}
-                      <td className="py-2.5 px-3 text-center font-mono font-bold text-emerald-700">
+                      <td className="py-2.5 px-3 text-center font-code font-bold text-on-success-container">
                         {Number(total).toFixed(2)} / 5.0
                       </td>
                       <td className="py-2.5 px-3 text-[11px] space-y-0.5">
-                        {row.pros && <div className="text-emerald-700">+ {row.pros}</div>}
-                        {row.cons && <div className="text-rose-700">- {row.cons}</div>}
+                        {row.pros && <div className="text-on-success-container">+ {row.pros}</div>}
+                        {row.cons && <div className="text-light-error">- {row.cons}</div>}
                       </td>
                     </tr>
                   );

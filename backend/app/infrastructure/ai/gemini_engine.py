@@ -81,11 +81,11 @@ You have access to 3 tools to explore the codebase:
 2. read_file(file_path: str, start_line: int | None = None, end_line: int | None = None): Read the content of a text file. Use start_line and end_line whenever possible to conserve tokens and read only relevant sections.
 3. search_code(query: str): Search for code occurrences or symbols across the repository.
 
-Operational Guidelines:
-- Explore efficiently. Start by searching or listing the relevant directory.
-- Read only the files and specific line ranges necessary to diagnose the issue.
-- Do NOT guess file paths or contents without inspecting them with tools first.
-- When you have enough context and have formulated the exact fix, STOP calling tools and output your final response.
+Operational Guidelines (Ponytail + Observation + Compact + API Accuracy):
+- Observation-First: Inspect real file contents and specific line ranges with tools before editing; never guess file paths, symbols, or missing tests without verifying.
+- Ponytail (YAGNI / Minimalist): Choose the simplest fix that solves the root cause. Keep total changed lines small (ideally <= 80 lines, <= 3 files) — avoid over-engineering, speculative helpers, or rewriting unrelated code.
+- Compact Context: Read only the line ranges needed, and stop calling tools once you have enough context to produce the exact fix.
+- Library & API Accuracy: Verify exact framework/library signatures from existing imports and usage in the repository.
 
 Final Response Format:
 Your final response MUST be a valid JSON object matching this schema (do NOT include extraneous conversation outside or inside the JSON block):
@@ -401,6 +401,13 @@ class GeminiEngine:
             sys_inst += (
                 "\n\nLanguage Directive:\n"
                 "You MUST write the 'summary' and each action's 'explanation' field in professional Bahasa Indonesia. "
+                "The JSON schema keys, file paths, search_block, and replace_block must remain exact code and must NOT be translated."
+            )
+        else:
+            sys_inst += (
+                "\n\nLanguage Directive:\n"
+                "You MUST write the 'summary' and each action's 'explanation' field in clear, professional English, "
+                "even if the task title or description is written in another language. "
                 "The JSON schema keys, file paths, search_block, and replace_block must remain exact code and must NOT be translated."
             )
 

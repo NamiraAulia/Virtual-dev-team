@@ -232,6 +232,60 @@ class TestDiscordNotifications(unittest.IsolatedAsyncioTestCase):
             )
         self.assertEqual(ctx.exception.status_code, 401)
 
+    async def test_discord_role_personas_and_meeting_transcript(self) -> None:
+        from app.infrastructure.ai.roles import TeamRole
+        from app.infrastructure.notifications.notifier import NotificationService
+        from app.use_cases.deliberation import MeetingTurn
+
+        svc = NotificationService(webhook_url="https://discord.example/webhook")
+        captured_payloads: list[dict] = []
+
+        class _FakeResp:
+            def raise_for_status(self) -> None:
+                return None
+
+        class _FakeClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def post(self, url, json=None):
+                captured_payloads.append(json)
+                return _FakeResp()
+
+        turns = [
+            MeetingTurn(role=TeamRole.PM, speaker_name="PM", round_number=1, statement="Fokus pada MVP dulu."),
+            MeetingTurn(role=TeamRole.DEVELOPER, speaker_name="Dev", round_number=2, statement="Patch cukup 20 baris."),
+            MeetingTurn(role=TeamRole.QA, speaker_name="QA", round_number=3, statement="Tambahkan unit test edge-case."),
+        ]
+
+        with patch("httpx.AsyncClient", _FakeClient):
+            sent = await svc.send_meeting_transcript(
+                task_id="task-discord-role-1",
+                task_title="Mirror meeting to Discord",
+                topic="Arsitektur",
+                turns=turns,
+                consensus_summary="Jalankan Opsi B.",
+                recommended_action="Approve Opsi B",
+            )
+
+        self.assertEqual(sent, 4)
+        usernames = [p["username"] for p in captured_payloads]
+        self.assertEqual(
+            usernames,
+            [
+                "PM Agent (Product Manager)",
+                "Dev Agent (Software Engineer)",
+                "QA Agent (Quality Assurance)",
+                "Tech Lead (Consensus)",
+            ],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

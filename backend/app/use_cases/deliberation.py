@@ -150,7 +150,29 @@ class DeliberationEngine:
                 raise ValueError("Empty response from Gemini")
             return RoleChatMessage(role=role_enum, message=reply_text, skills_used=skills)
         except Exception as e:
-            logger.warning("Gemini chat_with_role unavailable (%s). Using dynamic task-grounded fallback.", e)
+            logger.warning("Gemini chat_with_role unavailable (%s). Trying OpenAI-compatible fallback.", e)
+            try:
+                from app.config import get_settings
+                from app.infrastructure.ai.openrouter_engine import call_openai_compatible_chat
+
+                s = get_settings()
+                compat_key = getattr(s, "openai_compatible_api_key", None)
+                if compat_key:
+                    compat_text = await call_openai_compatible_chat(
+                        api_key=compat_key,
+                        base_url=getattr(s, "openai_compatible_base_url", None),
+                        model=getattr(s, "openai_compatible_model", "deepseek-v4.1-flash"),
+                        system_instruction=sys_inst + lang_instruction,
+                        user_prompt=context_prompt,
+                        temperature=0.4,
+                        max_tokens=1500,
+                        json_mode=False,
+                    )
+                    if compat_text and compat_text.strip():
+                        return RoleChatMessage(role=role_enum, message=compat_text.strip(), skills_used=skills)
+            except Exception as compat_err:
+                logger.warning("OpenAI-compatible chat_with_role fallback also failed (%s).", compat_err)
+
             reply_text = self._fallback_chat_reply(
                 role=role_enum,
                 user_msg=user_message,

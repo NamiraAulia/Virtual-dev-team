@@ -14,6 +14,8 @@ Catatan teknis dari pengembangan Sprint 1–3 agar kesalahan serupa tidak terula
    - Perubahan router/middleware di `backend/app/main.py` rawan konflik antar sprint; pisahkan router per domain di `presentation/api_v1/` dan jaga `main.py` tetap tipis.
 6. **Vercel Serverless Entrypoint:**
    - Deployment Vercel membutuhkan `api/index.py` dan `api/requirements.txt` terpisah agar routing `/api/*` berjalan tanpa mengubah struktur `backend/app/`.
-5. **Dogfooding Mode 1 (Transparansi Fallback & Telemetri Token Plan):**
+7. **Dogfooding Mode 1 (Transparansi Fallback & Telemetri Token Plan):**
    - Model reasoning OpenAI-compatible (seperti DeepSeek V4 Flash) dapat menghabiskan `max_tokens=4096` di `reasoning_content` dan mengembalikan `content=""`; naikkan `max_tokens=8192`, pulihkan JSON dari `reasoning_content` jika ada, dan selalu tandai fallback secara transparan (`is_fallback`, `fallback_reason`) agar pengguna tidak tertipu template cadangan.
    - Pencatatan `token_usage_metrics` wajib dilakukan di **Plan Generation** (Gemini `usage_metadata` maupun OpenAI-compatible `usage`), bukan hanya di Patch Generation, agar `KPI & Memori` dan badge token di UI mencerminkan biaya Mode 1 secara akurat.
+8. **Discord 2-Way Interactions & Signature Verification:**
+   - Endpoint `POST /api/v1/webhooks/discord` wajib memverifikasi header `X-Signature-Ed25519` dan `X-Signature-Timestamp` menggunakan `DISCORD_PUBLIC_KEY` sebelum memproses `PING` maupun slash command/button, dan menjalankan operasi AI/GitHub lambat sebagai background task agar tidak terkena timeout 3 detik Discord.

@@ -157,10 +157,37 @@ class PatchGeneratorUseCase:
                 engine.model_name,
             )
             run_kwargs = self._build_run_kwargs(db, engine, language, plan_context, plan_affected_files)
-            patch_set = await asyncio.wait_for(
-                engine.run_exploration(task, **run_kwargs),
-                timeout=180.0,
-            )
+            try:
+                patch_set = await asyncio.wait_for(
+                    engine.run_exploration(task, **run_kwargs),
+                    timeout=270.0,
+                )
+            except Exception as primary_err:
+                if isinstance(primary_err, RuntimeError) and "AI API quota exceeded" in str(primary_err):
+                    raise
+                # Secondary AI fallback: if OpenRouter/FreePI failed and Gemini key is configured, try GeminiEngine
+                gemini_key = getattr(settings, "google_generative_ai_api_key", None)
+                if isinstance(engine, OpenRouterEngine) and gemini_key and not gemini_key.startswith("test-"):
+                    logger.warning(
+                        "Use Case: Primary OpenRouterEngine (%s) failed for task id=%s (%s). Trying GeminiEngine fallback.",
+                        engine.model_name,
+                        task_id,
+                        primary_err,
+                    )
+                    fallback_engine = self._engine_factory(
+                        api_key=gemini_key,
+                        github_adapter=github_adapter,
+                        model_name=getattr(settings, "gemini_model", None),
+                    )
+                    fallback_kwargs = self._build_run_kwargs(
+                        db, fallback_engine, language, plan_context, plan_affected_files
+                    )
+                    patch_set = await asyncio.wait_for(
+                        fallback_engine.run_exploration(task, **fallback_kwargs),
+                        timeout=180.0,
+                    )
+                else:
+                    raise
 
             workspace_dir = getattr(settings, "sandbox_workspace_dir", None)
             test_command = getattr(settings, "sandbox_test_command", None)
@@ -226,6 +253,8 @@ class PatchGeneratorUseCase:
                 plan=plan,
                 github_adapter=github_adapter,
             )
+            err_preview = str(err).strip().replace("\n", " ")[:180]
+            fallback_patch.summary = f"[Fallback Mode — AI Patch Gagal: {err_preview}] {fallback_patch.summary}"
             updated_task, _ = await self._finalize_and_publish_patch(
                 db=db,
                 task=task,
@@ -354,7 +383,7 @@ class PatchGeneratorUseCase:
         logger.info("Use Case: Persisting %d %s for task id=%s", len(patch_set.actions), label, task.id)
         db.save_patches(patch_set.actions, task.id)
         record_verification_log(db, task.id, patch_set)
-        qa_report = apply_qa_gatekeeper(db, task, patch_set, plan, language)
+        qa_report = apply_qa_gatekeeper(db, task, patch_set, plan, language, is_fallback=is_fallback)
         policy = apply_risk_policy_gate(db, task, patch_set)
         safety = apply_safety_guard(db, task, patch_set, policy, settings)
 

@@ -106,34 +106,34 @@ export const MiniOffice2D: React.FC<MiniOffice2DProps> = ({
   const roleBadge = useMemo(() => {
     switch (activeRole) {
       case 'detective':
-        return { label: t.miniOffice.roleDetective, cls: 'bg-amber-100 text-amber-800 border-amber-300' };
+        return { label: t.miniOffice.roleDetective, cls: 'bg-warning-container text-on-warning-container border-light-outline-variant' };
       case 'coder':
-        return { label: t.miniOffice.roleCoder, cls: 'bg-indigo-100 text-indigo-800 border-indigo-300' };
+        return { label: t.miniOffice.roleCoder, cls: 'bg-light-secondary-container text-light-on-secondary-container border-light-outline-variant' };
       case 'reviewer':
-        return { label: t.miniOffice.roleReviewer, cls: 'bg-emerald-100 text-emerald-800 border-emerald-300' };
+        return { label: t.miniOffice.roleReviewer, cls: 'bg-success-container text-on-success-container border-light-outline-variant' };
       default:
-        return { label: t.miniOffice.roleIdle, cls: 'bg-slate-100 text-slate-700 border-slate-300' };
+        return { label: t.miniOffice.roleIdle, cls: 'bg-light-surface-container text-light-on-surface border-light-outline-variant' };
     }
   }, [activeRole, t]);
 
   const bobY = activeRole !== 'idle' && tick === 1 ? -1 : 0;
 
   return (
-    <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs">
+    <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-xl p-4 pixel-shadow">
       {/* Header */}
       <div className="flex items-center justify-between flex-wrap gap-2 mb-3">
         <div className="flex items-center gap-2">
-          <Sparkles className="w-4 h-4 text-indigo-600" />
-          <h3 className="text-xs font-mono font-bold uppercase tracking-wider text-slate-700">
+          <Sparkles className="w-4 h-4 text-light-primary" />
+          <h3 className="text-xs font-code font-bold uppercase tracking-wider text-light-on-surface">
             {t.miniOffice.title}
           </h3>
-          <span className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold border ${roleBadge.cls}`}>
+          <span className={`px-2 py-0.5 rounded-full text-[10px] font-code font-bold border ${roleBadge.cls}`}>
             {roleBadge.label}
           </span>
         </div>
 
         <div className="flex items-center gap-2">
-          <span className="text-[11px] font-mono text-slate-500 hidden sm:inline">
+          <span className="text-[11px] font-code text-light-on-surface-variant hidden sm:inline">
             {isDemoMode ? t.miniOffice.modeDemo : t.miniOffice.modeLive}
           </span>
           <button
@@ -141,10 +141,10 @@ export const MiniOffice2D: React.FC<MiniOffice2DProps> = ({
               setIsDemoMode((prev) => !prev);
               setDemoStep(0);
             }}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-mono font-semibold border transition-colors cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-code font-semibold border transition-colors cursor-pointer ${
               isDemoMode
-                ? 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100'
-                : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                ? 'bg-warning-container text-on-warning-container border-light-outline-variant hover:bg-warning-container'
+                : 'bg-light-surface-container-low text-light-on-surface border-light-outline-variant hover:bg-light-surface-container'
             }`}
           >
             {isDemoMode ? <Square className="w-3 h-3" /> : <Play className="w-3 h-3" />}
@@ -153,7 +153,7 @@ export const MiniOffice2D: React.FC<MiniOffice2DProps> = ({
           {onOpenFullOffice && (
             <button
               onClick={onOpenFullOffice}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-mono font-semibold border bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-code font-semibold border bg-light-secondary-container text-light-primary border-light-outline-variant hover:bg-light-secondary-container transition-colors cursor-pointer"
             >
               <Maximize2 className="w-3 h-3" />
               <span>{t.miniOffice.openFullOffice}</span>
@@ -163,14 +163,14 @@ export const MiniOffice2D: React.FC<MiniOffice2DProps> = ({
       </div>
 
       {/* Pixel Art 2D Mini Office Canvas */}
-      <div className="relative rounded-xl border border-slate-200 bg-gradient-to-b from-slate-900 to-slate-800 overflow-hidden p-3">
+      <div className="relative rounded-xl border border-light-outline-variant bg-gradient-to-b from-slate-900 to-slate-800 overflow-hidden p-3">
         {/* Speech Bubble */}
         <div className="mb-2 flex items-center justify-between gap-2">
-          <div className="inline-flex items-center gap-2 bg-white/95 text-slate-800 text-xs font-mono px-3 py-1.5 rounded-lg shadow-xs border border-slate-200 max-w-full">
-            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+          <div className="inline-flex items-center gap-2 bg-light-surface-container-lowest/95 text-light-on-surface text-xs font-code px-3 py-1.5 rounded-lg pixel-shadow border border-light-outline-variant max-w-full">
+            <span className="w-2 h-2 rounded-full bg-success-container0 animate-pulse shrink-0" />
             <span className="truncate">{bubbleText}</span>
           </div>
-          <div className="text-[10px] font-mono text-slate-400 shrink-0">
+          <div className="text-[10px] font-code text-light-on-surface-variant shrink-0">
             {logs.length} SSE events
           </div>
         </div>

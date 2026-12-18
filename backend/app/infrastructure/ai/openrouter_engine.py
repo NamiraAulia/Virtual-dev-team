@@ -11,6 +11,7 @@ Enforces a 5-round exploration guardrail and 2-attempt self-repair limit.
 """
 
 from typing import Optional
+import asyncio
 import json
 import logging
 import re
@@ -54,8 +55,9 @@ async def call_openai_compatible_chat(
     system_instruction: str,
     user_prompt: str,
     temperature: float = 0.0,
-    timeout: float = 45.0,
+    timeout: float = 90.0,
     max_tokens: int = 8192,
+    json_mode: bool = False,
     usage_out: Optional[dict[str, int]] = None,
 ) -> str:
     """Single-turn helper for OpenAI-compatible `/chat/completions` endpoints (e.g. FreePI DeepSeek)."""
@@ -64,7 +66,7 @@ async def call_openai_compatible_chat(
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
     }
-    payload = {
+    payload: dict[str, Any] = {
         "model": model,
         "messages": [
             {"role": "system", "content": system_instruction},
@@ -73,8 +75,14 @@ async def call_openai_compatible_chat(
         "temperature": temperature,
         "max_tokens": max_tokens,
     }
+    if json_mode:
+        payload["response_format"] = {"type": "json_object"}
     async with httpx.AsyncClient(timeout=timeout) as client:
         resp = await client.post(url, headers=headers, json=payload)
+        if resp.status_code == 400 and json_mode:
+            # Some OpenAI-compatible gateways reject response_format; retry cleanly without it.
+            payload.pop("response_format", None)
+            resp = await client.post(url, headers=headers, json=payload)
         if resp.status_code != 200:
             raise RuntimeError(f"OpenAI-compatible API error {resp.status_code}: {resp.text[:300]}")
         data = resp.json()
@@ -121,11 +129,11 @@ You have access to 3 tools to explore the codebase:
 2. read_file(file_path: str): Read the full content of a text file (guardrail limit ≤ 100KB).
 3. search_code(query: str): Search for code occurrences or symbols across the repository.
 
-Operational Guidelines:
-- Explore efficiently. Start by searching or listing the relevant directory.
-- Read only the files necessary to diagnose the issue and design the fix.
-- Do NOT guess file paths or contents without inspecting them with tools first.
-- When you have enough context and have formulated the exact fix, STOP calling tools and output your final response.
+Operational Guidelines (Ponytail + Observation + Compact + API Accuracy):
+- Observation-First: Inspect real file contents with tools before editing; never guess file paths, symbols, or missing tests without verifying the file.
+- Ponytail (YAGNI / Minimalist): Choose the simplest fix that solves the root cause. Keep total changed lines small (ideally <= 80 lines, <= 3 files) — avoid over-engineering, speculative helpers, or rewriting unrelated code.
+- Compact Context: Read only the files/sections needed, and stop calling tools once you have enough context to produce the exact fix.
+- Library & API Accuracy: Verify exact framework/library signatures from existing imports and usage in the repository.
 
 Final Response Format:
 Your final response MUST be a valid JSON object matching this schema (do NOT include extraneous conversation outside or inside the JSON block):
@@ -142,7 +150,7 @@ Your final response MUST be a valid JSON object matching this schema (do NOT inc
   ]
 }
 ```
-CRITICAL RULE: The `search_block` must be an EXACT literal substring from the target file, including all whitespace, indentation, and newlines.
+CRITICAL RULE: The `search_block` must be an EXACT literal substring from the target file, including all whitespace, indentation, and newlines. Keep `search_block` and `replace_block` minimal and focused on ONLY the changed functions/sections (plus 2-3 lines of surrounding context) — NEVER copy entire large files into JSON blocks. Ensure all quotes (`\"`), backslashes (`\\`), and newlines (`\n`) inside JSON strings are properly escaped.
 """
 
 
@@ -153,7 +161,7 @@ class OpenRouterEngine:
 
     DEFAULT_MODEL = "nvidia/nemotron-3.5-lightning:free"
     TEMPERATURE = 0.0
-    MAX_TOOL_ROUNDS = 5
+    MAX_TOOL_ROUNDS = 3
     MAX_REPAIR_ATTEMPTS = 2
 
     def __init__(
@@ -264,17 +272,34 @@ class OpenRouterEngine:
             "model": self.model_name,
             "messages": messages,
             "temperature": self.TEMPERATURE,
+            "max_tokens": 8192,
         }
         if tools:
             payload["tools"] = tools
             payload["tool_choice"] = "auto"
+        else:
+            payload["response_format"] = {"type": "json_object"}
 
         async with httpx.AsyncClient(timeout=90.0) as client:
             resp = await client.post(self.api_url, headers=headers, json=payload)
+            if resp.status_code == 400 and "response_format" in payload:
+                payload.pop("response_format", None)
+                resp = await client.post(self.api_url, headers=headers, json=payload)
             if resp.status_code != 200:
                 logger.error("OpenAI-compatible API error (%d): %s", resp.status_code, resp.text)
                 raise RuntimeError(f"OpenAI-compatible API error {resp.status_code}: {resp.text}")
             return resp.json()
+
+    @staticmethod
+    def _extract_message_content(message: dict[str, Any]) -> str:
+        """Extract text from message.content, falling back to reasoning_content if content is empty."""
+        content = str(message.get("content") or "").strip()
+        if content:
+            return content
+        reasoning = str(message.get("reasoning_content") or message.get("reasoning") or "").strip()
+        if reasoning and "{" in reasoning and "}" in reasoning:
+            return reasoning
+        return ""
 
     def _extract_text_tool_calls(self, content: str) -> list[dict[str, Any]]:
         """Extract tool calls if the model emitted them as XML/text tags instead of standard OpenAI tool_calls."""
@@ -322,15 +347,51 @@ class OpenRouterEngine:
                 "You MUST write the 'summary' and each action's 'explanation' field in professional Bahasa Indonesia. "
                 "The JSON schema keys, file paths, search_block, and replace_block must remain exact code and must NOT be translated."
             )
+        else:
+            sys_inst += (
+                "\n\nLanguage Directive:\n"
+                "You MUST write the 'summary' and each action's 'explanation' field in clear, professional English, "
+                "even if the task title or description is written in another language. "
+                "The JSON schema keys, file paths, search_block, and replace_block must remain exact code and must NOT be translated."
+            )
 
         # Pre-fetch relevant files from task text (and approved plan target files) to accelerate exploration
         prefetch_hint = f"{task.title}\n{task.description}"
         if plan_affected_files:
             prefetch_hint += "\n" + "\n".join(plan_affected_files)
-        prefetched = self._github.prefetch_relevant_files(prefetch_hint)
+        prefetched = self._github.prefetch_relevant_files(prefetch_hint) or {}
+        if plan_affected_files:
+            missing_paths = [
+                p.strip().lstrip("./")
+                for p in plan_affected_files
+                if p.strip().lstrip("./") and p.strip().lstrip("./") not in prefetched
+            ]
+            if missing_paths:
+                def _read_planned_file(path: str) -> tuple[str, str | None]:
+                    try:
+                        res = self._github.read_file(file_path=path)
+                        if isinstance(res, dict) and "content" in res and not res.get("error"):
+                            return path, res["content"]
+                    except Exception:
+                        pass
+                    return path, None
+
+                planned_results = await asyncio.gather(
+                    *(asyncio.to_thread(_read_planned_file, p) for p in missing_paths)
+                )
+                for p_path, p_content in planned_results:
+                    if p_content is not None:
+                        prefetched[p_path] = p_content
+
         context_blocks: list[str] = []
         if plan_context:
             context_blocks.append(f"--- [Approved Architectural Plan Specification] ---\n{plan_context}\n--- [End of Approved Plan] ---")
+
+        proj_ctx = self._github.read_project_context()
+        if proj_ctx:
+            logger.info("OpenRouter Task id=%s | Ingested project_context.md (%d chars)", task.id, len(proj_ctx))
+            context_blocks.append(f"--- [Project Architecture Context (project_context.md)] ---\n{proj_ctx}\n--- [End of Project Context] ---")
+
         if prefetched and isinstance(prefetched, dict) and len(prefetched) > 0:
             logger.info("OpenRouter Task id=%s | Pre-fetched %d relevant file(s): %s", task.id, len(prefetched), list(prefetched.keys()))
             for p_path, p_content in prefetched.items():
@@ -400,6 +461,21 @@ class OpenRouterEngine:
             round_counter += 1
             logger.info("OpenRouter task id=%s | Round %d/%d calling model %s", task.id, round_counter, self.MAX_TOOL_ROUNDS, self.model_name)
 
+            round_msg = (
+                f"Model AI sedang menganalisis kode (Putaran {round_counter}/{self.MAX_TOOL_ROUNDS})..."
+                if language == "id"
+                else f"AI model analyzing codebase (Round {round_counter}/{self.MAX_TOOL_ROUNDS})..."
+            )
+            round_log = TaskLogEntry(
+                task_id=task.id,
+                step_number=step_counter + 1,
+                tool_name="llm_round",
+                tool_input={"round": f"{round_counter}/{self.MAX_TOOL_ROUNDS}", "model": self.model_name},
+                tool_output=round_msg,
+                created_at=datetime.now(timezone.utc),
+            )
+            await task_event_bus.publish(task.id, "log", round_log.model_dump(mode="json"))
+
             data = await self._call_openrouter(messages=messages, tools=tools)
             choices = data.get("choices", [])
             if not choices:
@@ -412,7 +488,7 @@ class OpenRouterEngine:
             text_tool_calls: list[dict[str, Any]] = []
 
             if not tool_calls:
-                content_text = message.get("content", "") or ""
+                content_text = self._extract_message_content(message)
                 text_tool_calls = self._extract_text_tool_calls(content_text)
                 if not text_tool_calls:
                     # Truly final synthesis response
@@ -423,19 +499,25 @@ class OpenRouterEngine:
                         plan_affected_files=plan_affected_files,
                     )
 
-            # Handle standard OpenAI tool_calls
+            # Handle standard OpenAI tool_calls in parallel
             if tool_calls:
+                parsed_calls: list[tuple[Any, str, dict[str, Any]]] = []
                 for tc in tool_calls:
-                    step_counter += 1
                     fn = tc.get("function", {})
                     tool_name = fn.get("name", "")
                     try:
                         tool_args = json.loads(fn.get("arguments", "{}"))
                     except Exception:
                         tool_args = {}
+                    parsed_calls.append((tc, tool_name, tool_args))
 
+                tool_results = await asyncio.gather(
+                    *(asyncio.to_thread(self._execute_tool, t_name, t_args) for _, t_name, t_args in parsed_calls)
+                )
+
+                for (tc, tool_name, tool_args), tool_result in zip(parsed_calls, tool_results):
+                    step_counter += 1
                     logger.info("OpenRouter Step %d: tool '%s' args=%s", step_counter, tool_name, tool_args)
-                    tool_result = self._execute_tool(tool_name, tool_args)
 
                     log_entry = TaskLogEntry(
                         task_id=task.id,
@@ -458,15 +540,18 @@ class OpenRouterEngine:
                         "name": tool_name,
                         "content": json.dumps({"result": tool_result}),
                     })
-            # Handle text/XML tool_calls
+            # Handle text/XML tool_calls in parallel
             elif text_tool_calls:
-                for pt in text_tool_calls:
+                text_results = await asyncio.gather(
+                    *(asyncio.to_thread(self._execute_tool, pt["name"], pt["arguments"]) for pt in text_tool_calls)
+                )
+
+                for pt, tool_result in zip(text_tool_calls, text_results):
                     step_counter += 1
                     tool_name = pt["name"]
                     tool_args = pt["arguments"]
 
                     logger.info("OpenRouter Step %d (text-parsed): tool '%s' args=%s", step_counter, tool_name, tool_args)
-                    tool_result = self._execute_tool(tool_name, tool_args)
 
                     log_entry = TaskLogEntry(
                         task_id=task.id,
@@ -499,7 +584,7 @@ class OpenRouterEngine:
         })
         final_data = await self._call_openrouter(messages=messages, tools=None)
         final_choices = final_data.get("choices", [])
-        final_text = final_choices[0].get("message", {}).get("content", "") if final_choices else ""
+        final_text = self._extract_message_content(final_choices[0].get("message", {})) if final_choices else ""
         return await self._resolve_and_verify(
             final_text,
             task,
@@ -544,12 +629,14 @@ class OpenRouterEngine:
                     "role": "user",
                     "content": (
                         f"Your proposed patch failed local verification with error:\n{error_message}\n\n"
-                        f"Please output a corrected, valid PatchSet JSON matching the schema."
+                        "Please output ONLY a corrected, valid PatchSet JSON matching the schema. "
+                        "Keep `search_block` and `replace_block` minimal (only the changed lines + 2-3 lines context) "
+                        "and ensure all quotes (\\\"), backslashes (\\\\), and newlines (\\n) inside JSON strings are properly escaped."
                     ),
                 })
                 data = await self._call_openrouter(messages=messages, tools=None)
                 choices = data.get("choices", [])
-                current_text = choices[0].get("message", {}).get("content", "") if choices else ""
+                current_text = self._extract_message_content(choices[0].get("message", {})) if choices else ""
             else:
                 if candidate is not None:
                     raise ValueError(f"PatchSet failed verification after {self.MAX_REPAIR_ATTEMPTS} repairs: {error_message}")

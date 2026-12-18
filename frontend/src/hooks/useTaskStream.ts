@@ -32,9 +32,34 @@ export function useTaskStream(taskId: string, isExploring: boolean): void {
               return [...oldLogs, payload.data];
             },
           );
+        } else if (payload.type === "tool_call" && payload.data) {
+          const stepNum = Number(payload.data.step || 1);
+          const toolName = String(payload.data.tool || "tool");
+          const syntheticLog: TaskLogEntry = {
+            id: `sse-${taskId}-${stepNum}-${toolName}`,
+            task_id: taskId,
+            step_number: stepNum,
+            tool_name: toolName,
+            tool_input: (payload.data.input as Record<string, unknown>) || {},
+            tool_output: String(payload.data.output_preview || ""),
+            created_at: new Date().toISOString(),
+          };
+          qc.setQueryData<TaskLogEntry[]>(
+            ["task_logs", taskId],
+            (oldLogs = []) => {
+              const exists = oldLogs.some(
+                (l) =>
+                  l.step_number === syntheticLog.step_number &&
+                  l.tool_name === syntheticLog.tool_name,
+              );
+              if (exists) return oldLogs;
+              return [...oldLogs, syntheticLog];
+            },
+          );
         } else if (
           payload.type === "patch_ready" ||
           payload.type === "status_changed" ||
+          payload.type === "status" ||
           payload.type === "exploration_failed" ||
           payload.type === "plan_ready"
         ) {

@@ -286,7 +286,9 @@ class TestSafetyGuardAndKillSwitch(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(resp.json()["status"], "halted_by_safety_guard")
 
     def test_safety_api_status_and_kill_switch_toggle_endpoint(self):
-        unauth_settings = get_settings().model_copy(update={"api_auth_token": "safety-key"})
+        unauth_settings = get_settings().model_copy(
+            update={"api_auth_token": "safety-key", "autonomous_auto_merge": False}
+        )
         app.dependency_overrides[get_settings] = lambda: unauth_settings
 
         unauth_client = TestClient(app)

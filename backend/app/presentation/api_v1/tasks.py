@@ -28,6 +28,7 @@ from app.infrastructure.ai.roles import TeamRole
 from app.infrastructure.database.supabase_client import SupabaseClient
 from app.infrastructure.events.event_bus import task_event_bus
 from app.infrastructure.github.adapter import GitHubAdapter
+from app.infrastructure.notifications.notifier import notifier
 from app.infrastructure.security.auth import Principal, verify_api_key
 from app.infrastructure.security.sanitizer import DataSanitizer
 from app.use_cases.autonomous_decision import autonomous_decision_service
@@ -38,6 +39,25 @@ from app.use_cases.plan_generator import plan_generator_use_case
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/tasks", tags=["tasks"], dependencies=[Depends(verify_api_key)])
+
+
+def _resolve_task_discord_webhook(
+    db: SupabaseClient,
+    task: TaskRecord,
+    settings: Settings,
+) -> Optional[str]:
+    """Resolve project-specific Discord webhook URL, falling back to global settings."""
+    try:
+        project = None
+        if getattr(task, "project_id", None) and hasattr(db, "get_project"):
+            project = db.get_project(task.project_id)
+        if project is None and getattr(task, "repo_full_name", None) and hasattr(db, "get_project_by_repo"):
+            project = db.get_project_by_repo(task.repo_full_name)
+        if project and getattr(project, "discord_webhook_url", None):
+            return project.discord_webhook_url
+    except Exception:
+        pass
+    return settings.discord_webhook_url
 
 
 def _record_owner_audit(
@@ -346,6 +366,29 @@ async def chat_with_task_role(
     except Exception as log_err:
         logger.warning("Failed to record chat log: %s", log_err)
 
+    webhook_url = _resolve_task_discord_webhook(db, task, settings)
+    if webhook_url:
+        try:
+            role_val = body.role.value if hasattr(body.role, "value") else str(body.role)
+            await notifier.send_role_message(
+                role="owner",
+                task_id=task_id,
+                task_title=task.title,
+                message=f"*(Kepada {role_val.upper()})* {body.message}",
+                subtitle="Chat Tim",
+                webhook_url=webhook_url,
+            )
+            await notifier.send_role_message(
+                role=role_val,
+                task_id=task_id,
+                task_title=task.title,
+                message=chat_reply.message,
+                subtitle="Balasan Agen",
+                webhook_url=webhook_url,
+            )
+        except Exception as discord_err:
+            logger.warning("Failed to mirror role chat to Discord: %s", discord_err)
+
     return chat_reply
 
 
@@ -398,6 +441,21 @@ async def conduct_task_meeting(
         db.append_log(log_entry)
     except Exception as log_err:
         logger.warning("Failed to record meeting log: %s", log_err)
+
+    webhook_url = _resolve_task_discord_webhook(db, task, settings)
+    if webhook_url:
+        try:
+            await notifier.send_meeting_transcript(
+                task_id=task_id,
+                task_title=task.title,
+                topic=summary.topic,
+                turns=summary.turns,
+                consensus_summary=summary.consensus_summary,
+                recommended_action=summary.recommended_action,
+                webhook_url=webhook_url,
+            )
+        except Exception as discord_err:
+            logger.warning("Failed to mirror meeting transcript to Discord: %s", discord_err)
 
     return summary
 

@@ -91,7 +91,7 @@ const ROLE_COLORS: Record<
   pm: {
     body: '#b45309',
     accent: '#fbbf24',
-    badgeBg: 'bg-amber-500/15 border-amber-500/40',
+    badgeBg: 'bg-warning-container0/15 border-amber-500/40',
     badgeText: 'text-amber-300',
   },
   coder: {
@@ -703,25 +703,25 @@ export const Office2DFullPage: React.FC<Office2DFullPageProps> = ({
   return (
     <div className="space-y-4">
       {/* Header & Controls */}
-      <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-wrap items-center justify-between gap-4 text-slate-100">
+      <div className="bg-light-inverse-surface border border-slate-800 rounded-xl p-4 flex flex-wrap items-center justify-between gap-4 text-light-inverse-on-surface">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-indigo-500/20 border border-indigo-500/40 flex items-center justify-center text-indigo-300">
+          <div className="w-10 h-10 rounded-xl bg-light-secondary-container0/20 border border-light-primary/40 flex items-center justify-center text-indigo-300">
             <Building2 className="w-5 h-5" />
           </div>
           <div>
             <div className="flex items-center gap-2 flex-wrap">
               <h2 className="text-sm font-bold text-white">{t.office2d.title}</h2>
               <span
-                className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold border ${
+                className={`px-2 py-0.5 rounded-full text-[10px] font-code font-semibold border ${
                   isDemoMode
-                    ? 'bg-amber-500/15 text-amber-300 border-amber-500/40'
-                    : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                    ? 'bg-warning-container0/15 text-amber-300 border-amber-500/40'
+                    : 'bg-success-container0/15 text-emerald-300 border-emerald-500/40'
                 }`}
               >
                 {isDemoMode ? t.office2d.modeDemo : t.office2d.modeLive}
               </span>
             </div>
-            <p className="text-xs text-slate-400 mt-0.5">{t.office2d.subtitle}</p>
+            <p className="text-xs text-light-on-surface-variant mt-0.5">{t.office2d.subtitle}</p>
           </div>
         </div>
 
@@ -729,7 +729,7 @@ export const Office2DFullPage: React.FC<Office2DFullPageProps> = ({
           {!isDemoMode && activeTask?.status === 'plan_ready' && (
             <button
               onClick={onGoToDashboard}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-500/20 text-amber-200 border border-amber-500/40 hover:bg-amber-500/30 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-warning-container0/20 text-amber-200 border border-amber-500/40 hover:bg-warning-container0/30 transition-colors cursor-pointer"
             >
               <span>{t.office2d.decisionNeededCta}</span>
               <ArrowRight className="w-3.5 h-3.5" />
@@ -738,7 +738,7 @@ export const Office2DFullPage: React.FC<Office2DFullPageProps> = ({
           {!isDemoMode && activeTask?.status === 'patch_ready' && (
             <button
               onClick={onGoToDashboard}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-500/20 text-emerald-200 border border-emerald-500/40 hover:bg-emerald-500/30 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-success-container0/20 text-emerald-200 border border-emerald-500/40 hover:bg-success-container0/30 transition-colors cursor-pointer"
             >
               <span>{t.office2d.patchReadyCta}</span>
               <ArrowRight className="w-3.5 h-3.5" />
@@ -751,8 +751,8 @@ export const Office2DFullPage: React.FC<Office2DFullPageProps> = ({
             }}
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
               isDemoMode
-                ? 'bg-rose-500/20 text-rose-200 border-rose-500/40 hover:bg-rose-500/30'
-                : 'bg-indigo-600 text-white border-indigo-500 hover:bg-indigo-500'
+                ? 'bg-light-error-container0/20 text-rose-200 border-rose-500/40 hover:bg-light-error-container0/30'
+                : 'bg-light-primary text-white border-light-primary hover:bg-light-secondary-container0'
             }`}
           >
             {isDemoMode ? <Square className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
@@ -763,14 +763,14 @@ export const Office2DFullPage: React.FC<Office2DFullPageProps> = ({
 
       {/* Watchdog Rollback Siren Banner */}
       {isRollbackSiren && (
-        <div className="bg-rose-950 border border-rose-500/60 text-rose-100 rounded-xl px-4 py-2.5 flex items-center justify-between flex-wrap gap-2 text-xs font-mono shadow-sm">
+        <div className="bg-rose-950 border border-rose-500/60 text-rose-100 rounded-xl px-4 py-2.5 flex items-center justify-between flex-wrap gap-2 text-xs font-code shadow-sm">
           <div className="flex items-center gap-2">
             <Siren className="w-4 h-4 text-rose-400 animate-pulse shrink-0" />
             <span className="font-bold">{t.office2d.watchdogSirenActive}</span>
           </div>
           <button
             onClick={() => openInspector('reviewer')}
-            className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-semibold cursor-pointer transition-colors"
+            className="px-2.5 py-1 rounded-lg bg-light-error hover:bg-light-error-container0 text-white text-[11px] font-semibold cursor-pointer transition-colors"
           >
             {t.office2d.inspector.title} →
           </button>
@@ -778,25 +778,25 @@ export const Office2DFullPage: React.FC<Office2DFullPageProps> = ({
       )}
 
       {/* Active Task Banner + Click Hint */}
-      <div className="bg-white border border-slate-200 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+      <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
         {activeTask ? (
           <>
-            <div className="flex items-center gap-2 font-mono">
-              <span className="text-slate-400 uppercase text-[10px] font-bold">
+            <div className="flex items-center gap-2 font-code">
+              <span className="text-light-on-surface-variant uppercase text-[10px] font-bold">
                 {t.office2d.activeTaskLabel}:
               </span>
-              <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold">
+              <span className="px-2 py-0.5 rounded bg-light-surface-container text-light-on-surface font-semibold">
                 {activeTask.repo_full_name}
               </span>
-              <span className="font-sans font-semibold text-slate-900">{activeTask.title}</span>
+              <span className="font-body font-semibold text-light-on-surface">{activeTask.title}</span>
             </div>
-            <div className="flex items-center gap-2 font-mono">
-              <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[11px] font-semibold">
+            <div className="flex items-center gap-2 font-code">
+              <span className="px-2 py-0.5 rounded-full bg-light-secondary-container text-light-primary border border-light-outline-variant text-[11px] font-semibold">
                 {activeTask.status}
               </span>
               <button
                 onClick={onGoToDashboard}
-                className="text-indigo-600 hover:text-indigo-800 font-semibold inline-flex items-center gap-1 cursor-pointer"
+                className="text-light-primary hover:text-light-on-secondary-container font-semibold inline-flex items-center gap-1 cursor-pointer"
               >
                 <span>{t.office2d.backToBoard}</span>
                 <ArrowRight className="w-3 h-3" />
@@ -804,21 +804,21 @@ export const Office2DFullPage: React.FC<Office2DFullPageProps> = ({
             </div>
           </>
         ) : (
-          <div className="text-slate-500 font-mono">{t.office2d.noTaskSelected}</div>
+          <div className="text-light-on-surface-variant font-code">{t.office2d.noTaskSelected}</div>
         )}
       </div>
 
       {/* Main Layout: 2D Office Floor Plan + Side Roster/SSE Panel */}
       <div className="grid grid-cols-1 xl:grid-cols-4 gap-5">
         {/* 2D Floor Plan Canvas */}
-        <div className="xl:col-span-3 bg-slate-950 border border-slate-800 rounded-xl p-3 shadow-sm overflow-hidden space-y-2">
-          <div className="flex items-center justify-between px-1 text-[11px] text-slate-400">
+        <div className="xl:col-span-3 bg-light-inverse-surface border border-slate-800 rounded-xl p-3 shadow-sm overflow-hidden space-y-2">
+          <div className="flex items-center justify-between px-1 text-[11px] text-light-on-surface-variant">
             <span className="inline-flex items-center gap-1.5">
               <MousePointerClick className="w-3.5 h-3.5 text-indigo-400" />
               <span>{t.office2d.clickHint}</span>
             </span>
             {currentState.toolLabel && (
-              <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-slate-900 border border-slate-800 text-indigo-300">
+              <span className="font-code text-[10px] px-2 py-0.5 rounded bg-light-inverse-surface border border-slate-800 text-indigo-300">
                 {currentState.toolLabel}
               </span>
             )}
@@ -826,7 +826,7 @@ export const Office2DFullPage: React.FC<Office2DFullPageProps> = ({
 
           <svg
             viewBox="0 0 900 430"
-            className="w-full h-auto rounded-lg bg-slate-950 select-none"
+            className="w-full h-auto rounded-lg bg-light-inverse-surface select-none"
             style={{ imageRendering: 'pixelated' }}
           >
             {/* Floor Grid Pattern */}
@@ -1056,8 +1056,8 @@ export const Office2DFullPage: React.FC<Office2DFullPageProps> = ({
         {/* Right Panel: Clickable Roster & Live SSE Feed */}
         <div className="space-y-4">
           {/* Team Roster */}
-          <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3 text-slate-100">
-            <h3 className="text-xs font-mono font-bold uppercase tracking-wider text-slate-400">
+          <div className="bg-light-inverse-surface border border-slate-800 rounded-xl p-4 space-y-3 text-light-inverse-on-surface">
+            <h3 className="text-xs font-code font-bold uppercase tracking-wider text-light-on-surface-variant">
               {t.office2d.rosterTitle}
             </h3>
             <div className="space-y-2">
@@ -1082,10 +1082,10 @@ export const Office2DFullPage: React.FC<Office2DFullPageProps> = ({
                     onClick={() => openInspector(role)}
                     className={`w-full text-left p-2.5 rounded-lg border transition-colors cursor-pointer ${
                       isSelected
-                        ? 'bg-indigo-600/25 border-indigo-400 ring-1 ring-indigo-400/50'
+                        ? 'bg-light-primary/25 border-indigo-400 ring-1 ring-indigo-400/50'
                         : isActive
                           ? `${colors.badgeBg} hover:brightness-110`
-                          : 'bg-slate-950/60 border-slate-800 hover:border-slate-700'
+                          : 'bg-light-inverse-surface/60 border-slate-800 hover:border-slate-700'
                     }`}
                   >
                     <div className="flex items-center justify-between text-xs">
@@ -1093,18 +1093,18 @@ export const Office2DFullPage: React.FC<Office2DFullPageProps> = ({
                         {roleLabel(role)}
                       </span>
                       <span
-                        className={`font-mono text-[10px] px-1.5 py-0.5 rounded border ${
+                        className={`font-code text-[10px] px-1.5 py-0.5 rounded border ${
                           isRollbackSiren && isActive
                             ? 'bg-rose-950 text-rose-300 border-rose-500/50'
-                            : 'bg-slate-900 text-slate-300 border-slate-700'
+                            : 'bg-light-inverse-surface text-light-on-surface-variant/60 border-slate-700'
                         }`}
                       >
                         {statusLabel}
                       </span>
                     </div>
-                    <div className="text-[11px] font-mono text-slate-400 mt-1 flex items-center justify-between">
+                    <div className="text-[11px] font-code text-light-on-surface-variant mt-1 flex items-center justify-between">
                       <span>{zoneLabel(zone)}</span>
-                      <ChevronRight className="w-3 h-3 text-slate-500" />
+                      <ChevronRight className="w-3 h-3 text-light-on-surface-variant" />
                     </div>
                   </button>
                 );
@@ -1113,11 +1113,11 @@ export const Office2DFullPage: React.FC<Office2DFullPageProps> = ({
           </div>
 
           {/* Live SSE Feed */}
-          <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3 text-slate-100">
+          <div className="bg-light-inverse-surface border border-slate-800 rounded-xl p-4 space-y-3 text-light-inverse-on-surface">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-1.5">
                 <Terminal className="w-3.5 h-3.5 text-indigo-400" />
-                <h3 className="text-xs font-mono font-bold uppercase tracking-wider text-slate-400">
+                <h3 className="text-xs font-code font-bold uppercase tracking-wider text-light-on-surface-variant">
                   {t.office2d.liveFeedTitle}
                 </h3>
               </div>
@@ -1125,20 +1125,20 @@ export const Office2DFullPage: React.FC<Office2DFullPageProps> = ({
             </div>
 
             {recentLogs.length === 0 ? (
-              <p className="text-xs font-mono text-slate-500 py-3">{t.office2d.emptyFeed}</p>
+              <p className="text-xs font-code text-light-on-surface-variant py-3">{t.office2d.emptyFeed}</p>
             ) : (
               <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
                 {recentLogs.map((log) => (
                   <div
                     key={log.id}
-                    className="p-2 rounded bg-slate-950 border border-slate-800/80 text-[11px] font-mono"
+                    className="p-2 rounded bg-light-inverse-surface border border-slate-800/80 text-[11px] font-code"
                   >
                     <div className="flex items-center justify-between text-indigo-300 font-semibold">
                       <span>{log.tool_name}</span>
-                      <span className="text-slate-500">#{log.step_number}</span>
+                      <span className="text-light-on-surface-variant">#{log.step_number}</span>
                     </div>
                     {log.tool_output && (
-                      <div className="text-slate-400 mt-0.5 truncate">{log.tool_output}</div>
+                      <div className="text-light-on-surface-variant mt-0.5 truncate">{log.tool_output}</div>
                     )}
                   </div>
                 ))}
@@ -1151,22 +1151,22 @@ export const Office2DFullPage: React.FC<Office2DFullPageProps> = ({
       {/* Interactive Character Inspector Side Drawer */}
       {inspectedRole && (
         <div
-          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex justify-end"
+          className="fixed inset-0 z-50 bg-light-inverse-surface/60 backdrop-blur-xs flex justify-end"
           onClick={() => setInspectedRole(null)}
         >
           <div
-            className="w-full max-w-md bg-white h-full shadow-2xl border-l border-slate-200 flex flex-col overflow-hidden"
+            className="w-full max-w-md bg-light-surface-container-lowest h-full shadow-2xl border-l border-light-outline-variant flex flex-col overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Drawer Header */}
-            <div className="px-5 py-4 bg-slate-900 text-white flex items-center justify-between border-b border-slate-800">
+            <div className="px-5 py-4 bg-light-inverse-surface text-white flex items-center justify-between border-b border-slate-800">
               <div>
-                <div className="text-[10px] font-mono uppercase tracking-wider text-indigo-300">
+                <div className="text-[10px] font-code uppercase tracking-wider text-indigo-300">
                   {t.office2d.inspector.title}
                 </div>
                 <h3 className="text-sm font-bold flex items-center gap-2 mt-0.5">
                   <span>{roleLabel(inspectedRole)}</span>
-                  <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700">
+                  <span className="text-[10px] font-code px-2 py-0.5 rounded-full bg-slate-800 text-light-on-surface-variant/60 border border-slate-700">
                     {zoneLabel(targetCoords[inspectedRole].zone)}
                   </span>
                 </h3>
@@ -1174,7 +1174,7 @@ export const Office2DFullPage: React.FC<Office2DFullPageProps> = ({
               <button
                 type="button"
                 onClick={() => setInspectedRole(null)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+                className="p-1.5 rounded-lg text-light-on-surface-variant hover:text-white hover:bg-slate-800 cursor-pointer"
                 title={t.office2d.inspector.closeTooltip}
               >
                 <X className="w-4 h-4" />
@@ -1185,18 +1185,18 @@ export const Office2DFullPage: React.FC<Office2DFullPageProps> = ({
             <div className="flex-1 overflow-y-auto p-5 space-y-4 text-xs">
               {/* Auto-Rollback Incident Banner (if present) */}
               {breakdown?.auto_rollback && (
-                <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 space-y-1.5">
-                  <div className="flex items-center gap-1.5 font-bold text-rose-800">
-                    <Siren className="w-4 h-4 text-rose-600" />
+                <div className="p-3.5 rounded-xl bg-light-error-container border border-light-error space-y-1.5">
+                  <div className="flex items-center gap-1.5 font-bold text-light-on-error-container">
+                    <Siren className="w-4 h-4 text-light-error" />
                     <span>{t.office2d.inspector.watchdogRollbackTitle}</span>
                   </div>
                   {breakdown.auto_rollback.error_title && (
-                    <p className="text-rose-900 font-mono text-[11px]">
+                    <p className="text-rose-900 font-code text-[11px]">
                       {breakdown.auto_rollback.error_title}
                     </p>
                   )}
                   {breakdown.auto_rollback.culprit && (
-                    <p className="text-rose-700 font-mono text-[10px]">
+                    <p className="text-light-error font-code text-[10px]">
                       {breakdown.auto_rollback.culprit}
                     </p>
                   )}
@@ -1204,24 +1204,24 @@ export const Office2DFullPage: React.FC<Office2DFullPageProps> = ({
               )}
 
               {/* Policy Gate Card */}
-              <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2">
+              <div className="p-3.5 rounded-xl border border-light-outline-variant bg-light-surface-container-low space-y-2">
                 <div className="flex items-center justify-between">
-                  <span className="font-bold text-slate-800 flex items-center gap-1.5">
+                  <span className="font-bold text-light-on-surface flex items-center gap-1.5">
                     {breakdown?.policy_decision?.decision === 'blocked' ? (
-                      <ShieldAlert className="w-4 h-4 text-rose-600" />
+                      <ShieldAlert className="w-4 h-4 text-light-error" />
                     ) : (
-                      <ShieldCheck className="w-4 h-4 text-indigo-600" />
+                      <ShieldCheck className="w-4 h-4 text-light-primary" />
                     )}
                     <span>{t.office2d.inspector.policyGateTitle}</span>
                   </span>
                   {breakdown?.policy_decision?.decision && (
                     <span
-                      className={`px-2 py-0.5 rounded-full font-mono text-[10px] font-bold uppercase ${
+                      className={`px-2 py-0.5 rounded-full font-code text-[10px] font-bold uppercase ${
                         breakdown.policy_decision.decision === 'auto_approve'
-                          ? 'bg-emerald-100 text-emerald-800'
+                          ? 'bg-success-container text-on-success-container'
                           : breakdown.policy_decision.decision === 'blocked'
-                            ? 'bg-rose-100 text-rose-800'
-                            : 'bg-amber-100 text-amber-800'
+                            ? 'bg-light-error-container text-light-on-error-container'
+                            : 'bg-warning-container text-on-warning-container'
                       }`}
                     >
                       {breakdown.policy_decision.decision}
@@ -1229,7 +1229,7 @@ export const Office2DFullPage: React.FC<Office2DFullPageProps> = ({
                   )}
                 </div>
                 {breakdown?.policy_decision ? (
-                  <div className="space-y-1 text-[11px] text-slate-600">
+                  <div className="space-y-1 text-[11px] text-light-on-surface-variant">
                     {breakdown.policy_decision.reasons &&
                       breakdown.policy_decision.reasons.length > 0 && (
                         <ul className="list-disc list-inside space-y-0.5">
@@ -1240,29 +1240,29 @@ export const Office2DFullPage: React.FC<Office2DFullPageProps> = ({
                       )}
                   </div>
                 ) : policyLog ? (
-                  <p className="text-[11px] font-mono text-slate-700 whitespace-pre-wrap break-words">
+                  <p className="text-[11px] font-code text-light-on-surface whitespace-pre-wrap break-words">
                     {policyLog.tool_output}
                   </p>
                 ) : (
-                  <p className="text-[11px] text-slate-500 italic">
+                  <p className="text-[11px] text-light-on-surface-variant italic">
                     {t.office2d.inspector.policyNotRun}
                   </p>
                 )}
               </div>
 
               {/* Sandbox Test & QA Gatekeeper Card */}
-              <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2">
+              <div className="p-3.5 rounded-xl border border-light-outline-variant bg-light-surface-container-low space-y-2">
                 <div className="flex items-center justify-between">
-                  <span className="font-bold text-slate-800 flex items-center gap-1.5">
+                  <span className="font-bold text-light-on-surface flex items-center gap-1.5">
                     <FlaskConical className="w-4 h-4 text-violet-600" />
                     <span>{t.office2d.inspector.sandboxTitle}</span>
                   </span>
                   {breakdown?.sandbox && (
                     <span
-                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-mono text-[10px] font-bold ${
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-code text-[10px] font-bold ${
                         breakdown.sandbox.passed
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : 'bg-rose-100 text-rose-800'
+                          ? 'bg-success-container text-on-success-container'
+                          : 'bg-light-error-container text-light-on-error-container'
                       }`}
                     >
                       {breakdown.sandbox.passed ? (
@@ -1282,23 +1282,23 @@ export const Office2DFullPage: React.FC<Office2DFullPageProps> = ({
                 {breakdown?.sandbox || breakdown?.qa_review || sandboxLog ? (
                   <div className="space-y-2 text-[11px]">
                     {breakdown?.sandbox?.command && (
-                      <div className="font-mono bg-slate-900 text-slate-100 px-2.5 py-1.5 rounded-lg overflow-x-auto">
+                      <div className="font-code bg-light-inverse-surface text-light-inverse-on-surface px-2.5 py-1.5 rounded-lg overflow-x-auto">
                         $ {breakdown.sandbox.command}
                       </div>
                     )}
                     {breakdown?.sandbox?.summary && (
-                      <p className="text-slate-700">{breakdown.sandbox.summary}</p>
+                      <p className="text-light-on-surface">{breakdown.sandbox.summary}</p>
                     )}
                     {breakdown?.qa_review && (
-                      <div className="p-2.5 rounded-lg bg-white border border-slate-200 space-y-1">
-                        <div className="flex items-center justify-between font-mono">
-                          <span className="text-slate-500">{t.office2d.inspector.qaVerdictLabel}:</span>
-                          <span className="font-bold text-indigo-700">
+                      <div className="p-2.5 rounded-lg bg-light-surface-container-lowest border border-light-outline-variant space-y-1">
+                        <div className="flex items-center justify-between font-code">
+                          <span className="text-light-on-surface-variant">{t.office2d.inspector.qaVerdictLabel}:</span>
+                          <span className="font-bold text-light-primary">
                             {breakdown.qa_review.verdict} ({breakdown.qa_review.qa_score}%)
                           </span>
                         </div>
                         {breakdown.qa_review.findings.length > 0 && (
-                          <ul className="list-disc list-inside text-slate-600 space-y-0.5">
+                          <ul className="list-disc list-inside text-light-on-surface-variant space-y-0.5">
                             {breakdown.qa_review.findings.slice(0, 4).map((f, idx) => (
                               <li key={idx}>{f}</li>
                             ))}
@@ -1307,13 +1307,13 @@ export const Office2DFullPage: React.FC<Office2DFullPageProps> = ({
                       </div>
                     )}
                     {!breakdown?.sandbox && sandboxLog && (
-                      <p className="font-mono text-slate-700 whitespace-pre-wrap break-words">
+                      <p className="font-code text-light-on-surface whitespace-pre-wrap break-words">
                         {sandboxLog.tool_output}
                       </p>
                     )}
                   </div>
                 ) : (
-                  <p className="text-[11px] text-slate-500 italic">
+                  <p className="text-[11px] text-light-on-surface-variant italic">
                     {t.office2d.inspector.sandboxNotRun}
                   </p>
                 )}
@@ -1322,14 +1322,14 @@ export const Office2DFullPage: React.FC<Office2DFullPageProps> = ({
               {/* Tool Logs Section (with expandable tool_input JSON) */}
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-bold text-slate-800 flex items-center gap-1.5">
-                    <Terminal className="w-4 h-4 text-slate-600" />
+                  <span className="font-bold text-light-on-surface flex items-center gap-1.5">
+                    <Terminal className="w-4 h-4 text-light-on-surface-variant" />
                     <span>{t.office2d.inspector.toolLogsTitle}</span>
                   </span>
                   <button
                     type="button"
                     onClick={() => setShowAllLogsInDrawer((prev) => !prev)}
-                    className="text-[11px] font-mono text-indigo-600 hover:text-indigo-800 font-semibold cursor-pointer"
+                    className="text-[11px] font-code text-light-primary hover:text-light-on-secondary-container font-semibold cursor-pointer"
                   >
                     {showAllLogsInDrawer
                       ? format(t.office2d.inspector.showRoleLogs, {
@@ -1340,13 +1340,13 @@ export const Office2DFullPage: React.FC<Office2DFullPageProps> = ({
                 </div>
 
                 {inspectedRoleLogs.length === 0 ? (
-                  <div className="p-4 rounded-xl border border-dashed border-slate-200 text-center text-slate-500 text-[11px] space-y-2">
+                  <div className="p-4 rounded-xl border border-dashed border-light-outline-variant text-center text-light-on-surface-variant text-[11px] space-y-2">
                     <p>{t.office2d.inspector.noLogsForRole}</p>
                     {logs.length > 0 && !showAllLogsInDrawer && (
                       <button
                         type="button"
                         onClick={() => setShowAllLogsInDrawer(true)}
-                        className="text-indigo-600 hover:text-indigo-800 font-semibold cursor-pointer"
+                        className="text-light-primary hover:text-light-on-secondary-container font-semibold cursor-pointer"
                       >
                         {format(t.office2d.inspector.showAllLogs, { count: logs.length })}
                       </button>
@@ -1361,52 +1361,52 @@ export const Office2DFullPage: React.FC<Office2DFullPageProps> = ({
                       return (
                         <div
                           key={log.id}
-                          className="rounded-xl border border-slate-200 bg-white overflow-hidden"
+                          className="rounded-xl border border-light-outline-variant bg-light-surface-container-lowest overflow-hidden"
                         >
                           <button
                             type="button"
                             onClick={() => toggleLogExpand(log.id)}
-                            className="w-full px-3 py-2 flex items-center justify-between gap-2 bg-slate-50 hover:bg-slate-100 text-left cursor-pointer transition-colors"
+                            className="w-full px-3 py-2 flex items-center justify-between gap-2 bg-light-surface-container-low hover:bg-light-surface-container text-left cursor-pointer transition-colors"
                           >
                             <div className="flex items-center gap-1.5 min-w-0">
                               {isExpanded ? (
-                                <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                                <ChevronDown className="w-3.5 h-3.5 text-light-on-surface-variant shrink-0" />
                               ) : (
-                                <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                                <ChevronRight className="w-3.5 h-3.5 text-light-on-surface-variant shrink-0" />
                               )}
-                              <span className="font-mono font-bold text-indigo-700 truncate">
+                              <span className="font-code font-bold text-light-primary truncate">
                                 {log.tool_name}
                               </span>
                             </div>
-                            <span className="font-mono text-[10px] text-slate-400 shrink-0">
+                            <span className="font-code text-[10px] text-light-on-surface-variant shrink-0">
                               #{log.step_number}
                             </span>
                           </button>
 
                           {!isExpanded && log.tool_output && (
-                            <div className="px-3 py-1.5 text-[11px] font-mono text-slate-500 truncate border-t border-slate-100">
+                            <div className="px-3 py-1.5 text-[11px] font-code text-light-on-surface-variant truncate border-t border-light-outline-variant/40">
                               {log.tool_output}
                             </div>
                           )}
 
                           {isExpanded && (
-                            <div className="p-3 space-y-2 border-t border-slate-100 text-[11px]">
+                            <div className="p-3 space-y-2 border-t border-light-outline-variant/40 text-[11px]">
                               {hasInput && (
                                 <div className="space-y-1">
-                                  <span className="font-mono text-[10px] font-bold uppercase text-slate-400 block">
+                                  <span className="font-code text-[10px] font-bold uppercase text-light-on-surface-variant block">
                                     {t.office2d.inspector.toolInputLabel}
                                   </span>
-                                  <pre className="p-2 rounded-lg bg-slate-900 text-slate-100 font-mono text-[10px] overflow-x-auto whitespace-pre-wrap">
+                                  <pre className="p-2 rounded-lg bg-light-inverse-surface text-light-inverse-on-surface font-code text-[10px] overflow-x-auto whitespace-pre-wrap">
                                     {JSON.stringify(log.tool_input, null, 2)}
                                   </pre>
                                 </div>
                               )}
                               {log.tool_output && (
                                 <div className="space-y-1">
-                                  <span className="font-mono text-[10px] font-bold uppercase text-slate-400 block">
+                                  <span className="font-code text-[10px] font-bold uppercase text-light-on-surface-variant block">
                                     {t.office2d.inspector.toolOutputLabel}
                                   </span>
-                                  <pre className="p-2 rounded-lg bg-slate-50 border border-slate-200 text-slate-700 font-mono text-[10px] overflow-x-auto whitespace-pre-wrap max-h-44">
+                                  <pre className="p-2 rounded-lg bg-light-surface-container-low border border-light-outline-variant text-light-on-surface font-code text-[10px] overflow-x-auto whitespace-pre-wrap max-h-44">
                                     {log.tool_output}
                                   </pre>
                                 </div>
@@ -1422,14 +1422,14 @@ export const Office2DFullPage: React.FC<Office2DFullPageProps> = ({
             </div>
 
             {/* Drawer Footer */}
-            <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between">
+            <div className="px-5 py-3 bg-light-surface-container-low border-t border-light-outline-variant flex items-center justify-between">
               <button
                 type="button"
                 onClick={() => {
                   setInspectedRole(null);
                   onGoToDashboard();
                 }}
-                className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-600 hover:text-indigo-800 cursor-pointer"
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-light-primary hover:text-light-on-secondary-container cursor-pointer"
               >
                 <span>{t.office2d.backToBoard}</span>
                 <ArrowRight className="w-3.5 h-3.5" />
@@ -1437,7 +1437,7 @@ export const Office2DFullPage: React.FC<Office2DFullPageProps> = ({
               <button
                 type="button"
                 onClick={() => setInspectedRole(null)}
-                className="px-3.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer"
+                className="px-3.5 py-1.5 rounded-lg bg-light-inverse-surface hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer"
               >
                 {t.common.close}
               </button>

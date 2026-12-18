@@ -22,6 +22,61 @@ import { api } from '../api/client';
 import { useLanguage } from '../context/LanguageContext';
 import { CriticalAnalysisPanels } from './CriticalAnalysisPanels';
 
+function formatShortPath(filePath: string): string {
+  const parts = filePath.split('/').filter(Boolean);
+  if (parts.length <= 2) return filePath;
+  return `…/${parts.slice(-2).join('/')}`;
+}
+
+function formatCodeContent(content: string): React.ReactNode {
+  if (!content.includes('/')) return content;
+  const segments = content.split('/');
+  return segments.map((seg, i) => (
+    <React.Fragment key={i}>
+      {i > 0 && (
+        <>
+          /<wbr />
+        </>
+      )}
+      {seg}
+    </React.Fragment>
+  ));
+}
+
+function renderInlineMarkdown(text: string): React.ReactNode {
+  if (!text) return text;
+  const tokenRegex = /(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*)/g;
+  const parts = text.split(tokenRegex);
+  return parts.map((part, idx) => {
+    if (part.startsWith('`') && part.endsWith('`') && part.length >= 2) {
+      const inner = part.slice(1, -1);
+      return (
+        <code
+          key={idx}
+          className="font-code text-[11px] bg-light-surface-container/80 text-light-primary px-1 rounded break-words"
+        >
+          {formatCodeContent(inner)}
+        </code>
+      );
+    }
+    if (part.startsWith('**') && part.endsWith('**') && part.length >= 4) {
+      return (
+        <strong key={idx} className="font-semibold text-light-on-surface">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (part.startsWith('*') && part.endsWith('*') && part.length >= 2) {
+      return (
+        <em key={idx} className="italic text-light-on-surface">
+          {part.slice(1, -1)}
+        </em>
+      );
+    }
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
+  });
+}
+
 interface PlanViewerProps {
   plan: StandardPlan | null | undefined;
   task: Task | undefined;
@@ -107,12 +162,12 @@ export const PlanViewer: React.FC<PlanViewerProps> = ({
 
   if (isLoading || isGenerateLoading) {
     return (
-      <div className="bg-white border border-slate-200 rounded-xl p-8 text-center space-y-3 shadow-xs">
-        <div className="w-12 h-12 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-600 flex items-center justify-center mx-auto animate-pulse">
+      <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-xl p-8 text-center space-y-3 pixel-shadow">
+        <div className="w-12 h-12 rounded-xl bg-light-secondary-container border border-light-outline-variant text-light-primary flex items-center justify-center mx-auto animate-pulse">
           <Sparkles className="w-6 h-6 animate-spin" />
         </div>
-        <h3 className="font-bold text-slate-900 text-sm">{t.planViewer.generatingTitle}</h3>
-        <p className="text-xs text-slate-500 max-w-md mx-auto">
+        <h3 className="font-bold text-light-on-surface text-sm">{t.planViewer.generatingTitle}</h3>
+        <p className="text-xs text-light-on-surface-variant max-w-md mx-auto">
           {t.planViewer.generatingDesc}
         </p>
       </div>
@@ -122,14 +177,14 @@ export const PlanViewer: React.FC<PlanViewerProps> = ({
   if (!plan) {
     if (task.status === 'proposed') {
       return (
-        <div className="bg-amber-50/70 border border-amber-200 rounded-xl p-5 flex items-center justify-between flex-wrap gap-3 shadow-xs">
+        <div className="bg-warning-container border border-light-outline-variant rounded-xl p-5 flex items-center justify-between flex-wrap gap-3 pixel-shadow">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-amber-100 border border-amber-200 text-amber-700 flex items-center justify-center shrink-0">
+            <div className="w-10 h-10 rounded-xl bg-warning-container border border-light-outline-variant text-warning flex items-center justify-center shrink-0">
               <Clock className="w-5 h-5" />
             </div>
             <div className="space-y-0.5">
-              <h3 className="font-bold text-amber-950 text-sm">{t.planViewer.proposedTitle}</h3>
-              <p className="text-xs text-amber-800">{t.planViewer.proposedDesc}</p>
+              <h3 className="font-bold text-on-warning-container text-sm">{t.planViewer.proposedTitle}</h3>
+              <p className="text-xs text-on-warning-container">{t.planViewer.proposedDesc}</p>
             </div>
           </div>
 
@@ -139,7 +194,7 @@ export const PlanViewer: React.FC<PlanViewerProps> = ({
                 <button
                   onClick={onApproveProposed}
                   disabled={isProposedActionLoading}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs cursor-pointer disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-success hover:bg-light-primary-container text-white text-xs font-bold pixel-shadow cursor-pointer disabled:opacity-50"
                 >
                   {isProposedActionLoading ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -152,7 +207,7 @@ export const PlanViewer: React.FC<PlanViewerProps> = ({
                   <button
                     onClick={onRejectProposed}
                     disabled={isProposedActionLoading}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white border border-rose-200 text-rose-700 hover:bg-rose-50 text-xs font-semibold cursor-pointer disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-light-surface-container-lowest border border-light-error text-light-error hover:bg-light-error-container text-xs font-semibold cursor-pointer disabled:opacity-50"
                   >
                     <XCircle className="w-3.5 h-3.5" />
                     <span>{t.actionControls.rejectProposedBtn}</span>
@@ -162,7 +217,7 @@ export const PlanViewer: React.FC<PlanViewerProps> = ({
             ) : (
               <button
                 onClick={scrollToActionControls}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-warning hover:bg-amber-700 text-white text-xs font-semibold pixel-shadow transition-colors cursor-pointer"
               >
                 <span>{t.planViewer.goToApprovalBtn}</span>
                 <ArrowDown className="w-3.5 h-3.5" />
@@ -174,19 +229,19 @@ export const PlanViewer: React.FC<PlanViewerProps> = ({
     }
 
     return (
-      <div className="bg-white border border-slate-200 rounded-xl p-8 text-center space-y-4 shadow-xs">
-        <div className="w-12 h-12 rounded-xl bg-slate-100 border border-slate-200 text-slate-500 flex items-center justify-center mx-auto">
+      <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-xl p-8 text-center space-y-4 pixel-shadow">
+        <div className="w-12 h-12 rounded-xl bg-light-surface-container border border-light-outline-variant text-light-on-surface-variant flex items-center justify-center mx-auto">
           <Layers className="w-6 h-6" />
         </div>
         <div className="space-y-1">
-          <h3 className="font-bold text-slate-900 text-sm">{t.planViewer.emptyTitle}</h3>
-          <p className="text-xs text-slate-500 max-w-md mx-auto">
+          <h3 className="font-bold text-light-on-surface text-sm">{t.planViewer.emptyTitle}</h3>
+          <p className="text-xs text-light-on-surface-variant max-w-md mx-auto">
             {t.planViewer.emptyDesc}
           </p>
         </div>
         <button
           onClick={onGeneratePlan}
-          className="inline-flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-xs font-semibold shadow-xs transition-all cursor-pointer"
+          className="inline-flex items-center gap-2 bg-light-primary hover:bg-light-primary-container text-white px-4 py-2 rounded-lg text-xs font-semibold pixel-shadow transition-all cursor-pointer"
         >
           <Sparkles className="w-4 h-4" />
           <span>{t.planViewer.generateBtn}</span>
@@ -211,17 +266,17 @@ export const PlanViewer: React.FC<PlanViewerProps> = ({
   return (
     <div className="space-y-4">
       {plan.is_fallback && (
-        <div className="bg-amber-50 border border-amber-300 rounded-xl p-4 flex items-start gap-3 shadow-xs">
-          <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+        <div className="bg-warning-container border border-light-outline-variant rounded-xl p-4 flex items-start gap-3 pixel-shadow">
+          <AlertTriangle className="w-5 h-5 text-warning shrink-0 mt-0.5" />
           <div className="space-y-1 min-w-0">
-            <p className="text-xs font-bold text-amber-950">
+            <p className="text-xs font-bold text-on-warning-container">
               {t.criticalAnalysis.fallbackBannerTitle}
             </p>
-            <p className="text-xs text-amber-800 leading-relaxed">
+            <p className="text-xs text-on-warning-container leading-relaxed">
               {t.criticalAnalysis.fallbackBannerDesc}
             </p>
             {plan.fallback_reason && (
-              <p className="text-[11px] font-mono text-amber-900/80 bg-amber-100/70 border border-amber-200 rounded px-2 py-1 break-words">
+              <p className="text-[11px] font-code text-on-warning-container/80 bg-warning-container/70 border border-light-outline-variant rounded px-2 py-1 break-words">
                 {plan.fallback_reason}
               </p>
             )}
@@ -230,17 +285,17 @@ export const PlanViewer: React.FC<PlanViewerProps> = ({
       )}
 
       {/* Top Header Card: Summary & Scope */}
-      <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-xs space-y-3">
+      <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-xl p-5 pixel-shadow space-y-3">
         <div className="flex items-center justify-between flex-wrap gap-2">
           <div className="flex items-center gap-2">
-            <span className="w-2.5 h-2.5 rounded-full bg-indigo-500" />
-            <h3 className="font-mono text-xs font-bold text-slate-900 uppercase tracking-wider">
+            <span className="w-2.5 h-2.5 rounded-full bg-light-secondary-container0" />
+            <h3 className="font-code text-xs font-bold text-light-on-surface uppercase tracking-wider">
               {t.planViewer.planTitle}
             </h3>
           </div>
           <div className="flex items-center gap-2 flex-wrap">
             {isAnalysisOnly && (
-              <span className="inline-flex items-center gap-1 text-[11px] font-mono px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">
+              <span className="inline-flex items-center gap-1 text-[11px] font-code px-2 py-0.5 rounded bg-success-container text-on-success-container border border-light-outline-variant font-semibold">
                 <ShieldCheck className="w-3 h-3" />
                 {t.criticalAnalysis.readOnlyBadge}
               </span>
@@ -252,84 +307,84 @@ export const PlanViewer: React.FC<PlanViewerProps> = ({
                   prompt: (plan.prompt_tokens ?? 0).toLocaleString(),
                   completion: (plan.completion_tokens ?? 0).toLocaleString(),
                 })}
-                className="inline-flex items-center gap-1 text-[11px] font-mono px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-semibold"
+                className="inline-flex items-center gap-1 text-[11px] font-code px-2 py-0.5 rounded bg-warning-container text-on-warning-container border border-light-outline-variant font-semibold"
               >
-                <Activity className="w-3 h-3 text-amber-600" />
+                <Activity className="w-3 h-3 text-warning" />
                 {format(t.criticalAnalysis.tokenUsageBadge, {
                   tokens: (plan.total_tokens ?? 0).toLocaleString(),
                 })}
               </span>
             )}
-            <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 font-semibold">
+            <span className="text-[11px] font-code px-2 py-0.5 rounded bg-light-secondary-container text-light-primary border border-light-outline-variant font-semibold">
               {format(t.planViewer.teamRecommendation, { option: plan.recommendation })}
             </span>
             <button
               type="button"
               onClick={handleExportMarkdown}
               disabled={isExporting}
-              className="inline-flex items-center gap-1 text-[11px] font-mono px-2.5 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 font-semibold transition-colors cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-1 text-[11px] font-code px-2.5 py-0.5 rounded bg-light-surface-container hover:bg-light-surface-container-high text-light-on-surface border border-light-outline-variant font-semibold transition-colors cursor-pointer disabled:opacity-50"
             >
               <Download className="w-3 h-3" />
               <span>{isExporting ? t.criticalAnalysis.exportingBtn : t.criticalAnalysis.exportMarkdownBtn}</span>
             </button>
             {isAnalysisCompleted && (
-              <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-emerald-600 text-white font-bold">
+              <span className="text-[11px] font-code px-2 py-0.5 rounded bg-success text-white font-bold">
                 {t.criticalAnalysis.analysisCompletedBadge}
               </span>
             )}
             {isApproved && !isAnalysisCompleted && (
-              <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold">
+              <span className="text-[11px] font-code px-2 py-0.5 rounded bg-success-container text-on-success-container border border-light-outline-variant font-bold">
                 {format(t.planViewer.approvedBadge, {
                   option: plan.selected_option || selectedOptionId,
                 })}
               </span>
             )}
             {isRejected && (
-              <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 font-bold">
+              <span className="text-[11px] font-code px-2 py-0.5 rounded bg-light-error-container text-light-error border border-light-error font-bold">
                 {t.planViewer.rejectedBadge}
               </span>
             )}
           </div>
         </div>
 
-        <div className="p-3 bg-slate-50 border border-slate-200/80 rounded-lg text-xs text-slate-700 leading-relaxed font-sans">
-          <span className="font-bold text-slate-900 block mb-1">
+        <div className="p-3 bg-light-surface-container-low border border-light-outline-variant rounded-lg text-xs text-light-on-surface leading-relaxed font-body">
+          <span className="font-bold text-light-on-surface block mb-1">
             {t.planViewer.problemSummaryLabel}
           </span>
-          {plan.problem_summary}
+          {renderInlineMarkdown(plan.problem_summary)}
         </div>
 
         {/* Knowns vs Unknowns */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
-          <div className="p-3 bg-emerald-50/50 border border-emerald-100 rounded-lg space-y-1.5">
+          <div className="p-3 bg-success-container/50 border border-emerald-100 rounded-lg space-y-1.5">
             <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-900">
-              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+              <CheckCircle2 className="w-3.5 h-3.5 text-success" />
               <span>{t.planViewer.knownsTitle}</span>
             </div>
             {plan.knowns.length > 0 ? (
-              <ul className="text-[11px] text-emerald-800 space-y-1 pl-4 list-disc">
+              <ul className="text-[11px] text-on-success-container space-y-1 pl-4 list-disc">
                 {plan.knowns.map((k, idx) => (
-                  <li key={idx}>{k}</li>
+                  <li key={idx}>{renderInlineMarkdown(k)}</li>
                 ))}
               </ul>
             ) : (
-              <p className="text-[11px] text-emerald-700/70 italic">{t.planViewer.emptyListFallback}</p>
+              <p className="text-[11px] text-on-success-container/70 italic">{t.planViewer.emptyListFallback}</p>
             )}
           </div>
 
-          <div className="p-3 bg-amber-50/50 border border-amber-100 rounded-lg space-y-1.5">
-            <div className="flex items-center gap-1.5 text-xs font-bold text-amber-900">
-              <HelpCircle className="w-3.5 h-3.5 text-amber-600" />
+          <div className="p-3 bg-warning-container/50 border border-amber-100 rounded-lg space-y-1.5">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-on-warning-container">
+              <HelpCircle className="w-3.5 h-3.5 text-warning" />
               <span>{t.planViewer.unknownsTitle}</span>
             </div>
             {plan.unknowns.length > 0 ? (
-              <ul className="text-[11px] text-amber-800 space-y-1 pl-4 list-disc">
+              <ul className="text-[11px] text-on-warning-container space-y-1 pl-4 list-disc">
                 {plan.unknowns.map((u, idx) => (
-                  <li key={idx}>{u}</li>
+                  <li key={idx}>{renderInlineMarkdown(u)}</li>
                 ))}
               </ul>
             ) : (
-              <p className="text-[11px] text-amber-700/70 italic">{t.planViewer.emptyListFallback}</p>
+              <p className="text-[11px] text-warning/70 italic">{t.planViewer.emptyListFallback}</p>
             )}
           </div>
         </div>
@@ -338,16 +393,16 @@ export const PlanViewer: React.FC<PlanViewerProps> = ({
       {/* Middle Section: 3 Comparative Options (A, B, C) */}
       <div className="space-y-2.5">
         <div className="flex items-center justify-between flex-wrap gap-2">
-          <h4 className="text-xs font-bold font-mono text-slate-900 uppercase tracking-wider flex items-center gap-2">
-            <Layers className="w-4 h-4 text-indigo-600" />
+          <h4 className="text-xs font-bold font-code text-light-on-surface uppercase tracking-wider flex items-center gap-2">
+            <Layers className="w-4 h-4 text-light-primary" />
             <span>{t.planViewer.optionsTitle}</span>
           </h4>
           {!isApproved && !isRejected && (
-            <span className="text-[11px] text-slate-500 font-sans">{t.planViewer.optionsHint}</span>
+            <span className="text-[11px] text-light-on-surface-variant font-body">{t.planViewer.optionsHint}</span>
           )}
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-stretch">
           {plan.options.map((opt) => {
             const isSelected = selectedOptionId === opt.id;
             const isRecommended = plan.recommendation.includes(opt.id);
@@ -356,59 +411,63 @@ export const PlanViewer: React.FC<PlanViewerProps> = ({
               <div
                 key={opt.id}
                 onClick={() => !isApproved && !isRejected && setSelectedOptionId(opt.id)}
-                className={`relative rounded-xl border p-4 transition-all flex flex-col justify-between ${
+                className={`relative rounded-xl border p-4 transition-all flex flex-col justify-between min-w-0 pixel-shadow ${
                   isSelected
-                    ? 'bg-indigo-50/30 border-indigo-500 shadow-sm ring-2 ring-indigo-500/20'
-                    : 'bg-white border-slate-200 hover:border-slate-300'
+                    ? 'bg-light-secondary-container/30 border-light-primary ring-2 ring-indigo-500/20'
+                    : 'bg-light-surface-container-lowest border-light-outline-variant hover:border-light-primary/60'
                 } ${isApproved || isRejected ? 'cursor-default' : 'cursor-pointer'}`}
               >
                 {/* Header */}
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
+                <div className="space-y-3 min-w-0">
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
                       <span
                         className={`w-6 h-6 rounded-full flex items-center justify-center font-bold text-xs shrink-0 ${
-                          isSelected ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-700'
+                          isSelected ? 'bg-light-primary text-white' : 'bg-light-surface-container text-light-on-surface border border-light-outline-variant'
                         }`}
                       >
                         {opt.id}
                       </span>
-                      <span className="font-bold text-xs text-slate-900">{opt.title}</span>
+                      {isRecommended && (
+                        <span className="text-[10px] bg-warning-container text-on-warning-container font-semibold px-2 py-0.5 rounded-full border border-light-outline-variant flex items-center gap-1 shrink-0">
+                          <Sparkles className="w-3 h-3" /> {t.planViewer.recommendedBadge}
+                        </span>
+                      )}
                     </div>
-                    {isRecommended && (
-                      <span className="text-[10px] bg-amber-100 text-amber-800 font-semibold px-2 py-0.5 rounded-full border border-amber-200 flex items-center gap-1 shrink-0">
-                        <Sparkles className="w-3 h-3" /> {t.planViewer.recommendedBadge}
-                      </span>
-                    )}
+                    <h5 className="font-bold text-xs text-light-on-surface leading-snug">
+                      {opt.title}
+                    </h5>
                   </div>
 
                   {/* Steps */}
-                  <div className="space-y-1 pt-1">
-                    <span className="text-[10px] font-mono font-bold text-slate-500 uppercase">
+                  <div className="space-y-1.5 pt-1 border-t border-light-outline-variant/40">
+                    <span className="text-[10px] font-code font-bold text-light-on-surface-variant uppercase block pt-1">
                       {t.planViewer.stepsLabel}
                     </span>
-                    <ul className="text-xs text-slate-700 space-y-1 pl-4 list-disc">
+                    <ul className="text-[11.5px] leading-relaxed text-light-on-surface space-y-1.5 pl-4 list-disc">
                       {opt.steps.map((st, i) => (
-                        <li key={i}>{st}</li>
+                        <li key={i} className="break-words">
+                          {renderInlineMarkdown(st)}
+                        </li>
                       ))}
                     </ul>
                   </div>
 
                   {/* Affected Files */}
                   {opt.affected_files && opt.affected_files.length > 0 && (
-                    <div className="space-y-1 pt-1">
-                      <span className="text-[10px] font-mono font-bold text-slate-500 uppercase">
+                    <div className="space-y-1.5 pt-1">
+                      <span className="text-[10px] font-code font-bold text-light-on-surface-variant uppercase block">
                         {t.planViewer.affectedFilesLabel}
                       </span>
-                      <div className="flex flex-wrap gap-1">
+                      <div className="flex flex-wrap gap-1.5">
                         {opt.affected_files.map((f, i) => (
                           <span
                             key={i}
-                            className="text-[10px] font-mono bg-slate-100 text-slate-800 px-1.5 py-0.5 rounded border border-slate-200 flex items-center gap-1 truncate max-w-[200px]"
+                            className="text-[10px] font-code bg-light-surface-container text-light-on-surface px-1.5 py-0.5 rounded border border-light-outline-variant inline-flex items-center gap-1 max-w-full"
                             title={f}
                           >
-                            <FileCode2 className="w-3 h-3 text-slate-500 shrink-0" />
-                            <span className="truncate">{f}</span>
+                            <FileCode2 className="w-3 h-3 text-light-on-surface-variant shrink-0" />
+                            <span className="truncate">{formatShortPath(f)}</span>
                           </span>
                         ))}
                       </div>
@@ -417,16 +476,16 @@ export const PlanViewer: React.FC<PlanViewerProps> = ({
                 </div>
 
                 {/* Footer of option card */}
-                <div className="pt-3 mt-3 border-t border-slate-100 space-y-1.5 text-[11px]">
-                  <div className="flex items-center justify-between text-slate-600">
-                    <span className="flex items-center gap-1 font-mono">
-                      <Clock className="w-3 h-3 text-slate-400" /> {t.planViewer.effortLabel}
+                <div className="pt-3 mt-4 border-t border-light-outline-variant/40 space-y-1.5 text-[11px]">
+                  <div className="flex items-center justify-between gap-2 text-light-on-surface-variant">
+                    <span className="flex items-center gap-1 font-code shrink-0">
+                      <Clock className="w-3 h-3 text-light-on-surface-variant" /> {t.planViewer.effortLabel}
                     </span>
-                    <span className="font-semibold text-slate-800">{opt.estimated_effort}</span>
+                    <span className="font-semibold text-light-on-surface text-right">{opt.estimated_effort}</span>
                   </div>
-                  <div className="text-slate-600">
-                    <span className="font-mono text-slate-500">{t.planViewer.risksLabel} </span>
-                    <span className="text-amber-700">{opt.risks}</span>
+                  <div className="text-light-on-surface-variant leading-relaxed">
+                    <span className="font-code text-light-on-surface-variant">{t.planViewer.risksLabel} </span>
+                    <span className="text-warning">{renderInlineMarkdown(opt.risks)}</span>
                   </div>
                 </div>
               </div>
@@ -436,70 +495,70 @@ export const PlanViewer: React.FC<PlanViewerProps> = ({
       </div>
 
       {/* Impact Assessment Table */}
-      <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs space-y-2.5">
-        <h4 className="text-xs font-bold font-mono text-slate-900 uppercase tracking-wider flex items-center gap-2">
-          <Activity className="w-4 h-4 text-emerald-600" />
+      <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-xl p-4 pixel-shadow space-y-2.5">
+        <h4 className="text-xs font-bold font-code text-light-on-surface uppercase tracking-wider flex items-center gap-2">
+          <Activity className="w-4 h-4 text-success" />
           <span>{t.planViewer.impactTitle}</span>
         </h4>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
-          <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-1">
-            <span className="text-[10px] font-mono font-bold text-slate-500 uppercase block">
+          <div className="p-3 bg-light-surface-container-low border border-light-outline-variant rounded-lg space-y-1">
+            <span className="text-[10px] font-code font-bold text-light-on-surface-variant uppercase block">
               {t.planViewer.impactFunctionality}
             </span>
-            <span className="text-slate-800 font-medium">{plan.impact.functionality}</span>
+            <span className="text-light-on-surface font-medium">{plan.impact.functionality}</span>
           </div>
-          <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-1">
-            <span className="text-[10px] font-mono font-bold text-slate-500 uppercase block">
+          <div className="p-3 bg-light-surface-container-low border border-light-outline-variant rounded-lg space-y-1">
+            <span className="text-[10px] font-code font-bold text-light-on-surface-variant uppercase block">
               {t.planViewer.impactDataIntegrity}
             </span>
-            <span className="text-slate-800 font-medium">{plan.impact.data_integrity}</span>
+            <span className="text-light-on-surface font-medium">{plan.impact.data_integrity}</span>
           </div>
-          <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-1">
-            <span className="text-[10px] font-mono font-bold text-slate-500 uppercase block">
+          <div className="p-3 bg-light-surface-container-low border border-light-outline-variant rounded-lg space-y-1">
+            <span className="text-[10px] font-code font-bold text-light-on-surface-variant uppercase block">
               {t.planViewer.impactPerformance}
             </span>
-            <span className="text-slate-800 font-medium">{plan.impact.performance}</span>
+            <span className="text-light-on-surface font-medium">{plan.impact.performance}</span>
           </div>
-          <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-1">
-            <span className="text-[10px] font-mono font-bold text-slate-500 uppercase block">
+          <div className="p-3 bg-light-surface-container-low border border-light-outline-variant rounded-lg space-y-1">
+            <span className="text-[10px] font-code font-bold text-light-on-surface-variant uppercase block">
               {t.planViewer.impactSecurity}
             </span>
-            <span className="text-slate-800 font-medium">{plan.impact.security}</span>
+            <span className="text-light-on-surface font-medium">{plan.impact.security}</span>
           </div>
         </div>
       </div>
 
       {/* Test Suggestions from QA & Questions for Owner */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-        <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs space-y-2">
-          <span className="text-xs font-bold font-mono text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
-            <Shield className="w-4 h-4 text-indigo-600" />
+        <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-xl p-4 pixel-shadow space-y-2">
+          <span className="text-xs font-bold font-code text-light-on-surface uppercase tracking-wider flex items-center gap-1.5">
+            <Shield className="w-4 h-4 text-light-primary" />
             <span>{t.planViewer.qaSuggestionsTitle}</span>
           </span>
           {plan.test_suggestions.length > 0 ? (
-            <ul className="text-xs text-slate-700 space-y-1 pl-4 list-disc">
+            <ul className="text-xs text-light-on-surface space-y-1 pl-4 list-disc">
               {plan.test_suggestions.map((ts, idx) => (
                 <li key={idx}>{ts}</li>
               ))}
             </ul>
           ) : (
-            <p className="text-xs text-slate-400 italic">{t.planViewer.emptyListFallback}</p>
+            <p className="text-xs text-light-on-surface-variant italic">{t.planViewer.emptyListFallback}</p>
           )}
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs space-y-2">
-          <span className="text-xs font-bold font-mono text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
-            <HelpCircle className="w-4 h-4 text-amber-600" />
+        <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-xl p-4 pixel-shadow space-y-2">
+          <span className="text-xs font-bold font-code text-light-on-surface uppercase tracking-wider flex items-center gap-1.5">
+            <HelpCircle className="w-4 h-4 text-warning" />
             <span>{t.planViewer.ownerQuestionsTitle}</span>
           </span>
           {plan.questions_for_owner.length > 0 ? (
-            <ul className="text-xs text-slate-700 space-y-1 pl-4 list-disc">
+            <ul className="text-xs text-light-on-surface space-y-1 pl-4 list-disc">
               {plan.questions_for_owner.map((q, idx) => (
                 <li key={idx}>{q}</li>
               ))}
             </ul>
           ) : (
-            <p className="text-xs text-slate-400 italic">{t.planViewer.emptyListFallback}</p>
+            <p className="text-xs text-light-on-surface-variant italic">{t.planViewer.emptyListFallback}</p>
           )}
         </div>
       </div>
@@ -509,14 +568,14 @@ export const PlanViewer: React.FC<PlanViewerProps> = ({
 
       {/* Decision Gate Actions Bar */}
       {!isApproved && !isRejected && (
-        <div className="bg-slate-900 text-white rounded-xl p-4 shadow-md space-y-2">
+        <div className="bg-light-inverse-surface text-white rounded-xl p-4 shadow-md space-y-2">
           <div className="flex items-center justify-between flex-wrap gap-3">
             <div>
               <div className="text-xs font-bold text-slate-200 flex items-center gap-2">
                 <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
                 <span>{t.planViewer.decisionBarTitle}</span>
               </div>
-              <div className="text-[11px] text-slate-400">
+              <div className="text-[11px] text-light-on-surface-variant">
                 {t.planViewer.selectedOptionLabel}{' '}
                 <span className="font-bold text-white">
                   {format(t.planViewer.optionPrefix, { option: selectedOptionId })}
@@ -529,7 +588,7 @@ export const PlanViewer: React.FC<PlanViewerProps> = ({
                 <button
                   onClick={() => onDecide('complete_analysis', selectedOptionId)}
                   disabled={isDecideLoading}
-                  className="inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white px-3.5 py-2 rounded-lg text-xs font-bold shadow-xs transition-all cursor-pointer disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 bg-success hover:bg-success-container0 text-white px-3.5 py-2 rounded-lg text-xs font-bold pixel-shadow transition-all cursor-pointer disabled:opacity-50"
                 >
                   {isDecideLoading ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -542,7 +601,7 @@ export const PlanViewer: React.FC<PlanViewerProps> = ({
                 <button
                   onClick={() => onDecide('approve', selectedOptionId)}
                   disabled={isDecideLoading}
-                  className="inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white px-3.5 py-2 rounded-lg text-xs font-bold shadow-xs transition-all cursor-pointer disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 bg-success hover:bg-success-container0 text-white px-3.5 py-2 rounded-lg text-xs font-bold pixel-shadow transition-all cursor-pointer disabled:opacity-50"
                 >
                   {isDecideLoading ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -578,7 +637,7 @@ export const PlanViewer: React.FC<PlanViewerProps> = ({
           </div>
 
           {isDecideLoading && (
-            <div className="px-3 py-2 rounded-lg bg-emerald-950/60 border border-emerald-700/60 flex items-center gap-2 text-xs font-mono text-emerald-200">
+            <div className="px-3 py-2 rounded-lg bg-emerald-950/60 border border-emerald-700/60 flex items-center gap-2 text-xs font-code text-emerald-200">
               <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-400 shrink-0" />
               <span>
                 {format(t.planViewer.processingDecisionBanner, { option: selectedOptionId })}
@@ -591,35 +650,35 @@ export const PlanViewer: React.FC<PlanViewerProps> = ({
       {/* Revision Modal Dialog */}
       {showRevisionModal && (
         <div
-          className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50"
+          className="fixed inset-0 bg-light-inverse-surface/60 backdrop-blur-xs flex items-center justify-center p-4 z-50"
           onClick={() => setShowRevisionModal(false)}
         >
           <div
-            className="bg-white rounded-xl border border-slate-200 shadow-xl max-w-md w-full p-5 space-y-4"
+            className="bg-light-surface-container-lowest rounded-xl border border-light-outline-variant shadow-xl max-w-md w-full p-5 space-y-4"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">
-              <h3 className="font-bold text-slate-900 text-sm">{t.planViewer.revisionModalTitle}</h3>
+              <h3 className="font-bold text-light-on-surface text-sm">{t.planViewer.revisionModalTitle}</h3>
               <button
                 onClick={() => setShowRevisionModal(false)}
-                className="text-slate-400 hover:text-slate-600 cursor-pointer"
+                className="text-light-on-surface-variant hover:text-light-on-surface-variant cursor-pointer"
                 aria-label={t.common.close}
               >
                 ✕
               </button>
             </div>
-            <p className="text-xs text-slate-600">{t.planViewer.revisionModalDesc}</p>
+            <p className="text-xs text-light-on-surface-variant">{t.planViewer.revisionModalDesc}</p>
             <textarea
               value={revisionNotes}
               onChange={(e) => setRevisionNotes(e.target.value)}
               placeholder={t.planViewer.revisionPlaceholder}
               rows={4}
-              className="w-full text-xs p-3 rounded-lg border border-slate-200 focus:outline-indigo-500 font-sans"
+              className="w-full text-xs p-3 rounded-lg border border-light-outline-variant focus:outline-light-primary font-body"
             />
             <div className="flex justify-end gap-2">
               <button
                 onClick={() => setShowRevisionModal(false)}
-                className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                className="px-3 py-1.5 rounded-lg text-xs font-semibold text-light-on-surface-variant hover:bg-light-surface-container cursor-pointer"
               >
                 {t.common.cancel}
               </button>
@@ -630,7 +689,7 @@ export const PlanViewer: React.FC<PlanViewerProps> = ({
                   setRevisionNotes('');
                 }}
                 disabled={!revisionNotes.trim()}
-                className="px-3.5 py-1.5 rounded-lg text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 cursor-pointer disabled:opacity-50"
+                className="px-3.5 py-1.5 rounded-lg text-xs font-bold text-white bg-light-primary hover:bg-light-primary-container cursor-pointer disabled:opacity-50"
               >
                 {t.planViewer.sendRevisionBtn}
               </button>

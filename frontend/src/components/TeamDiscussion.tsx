@@ -44,7 +44,6 @@ export const TeamDiscussion: React.FC<TeamDiscussionProps> = ({ task }) => {
   const [isMeetingRunning, setIsMeetingRunning] = useState(false);
   const [prevTaskId, setPrevTaskId] = useState(task?.id);
 
-  // Reset conversation & meeting state when switching to a different task
   if (prevTaskId !== task?.id) {
     setPrevTaskId(task?.id);
     setMessages([]);
@@ -56,7 +55,7 @@ export const TeamDiscussion: React.FC<TeamDiscussionProps> = ({ task }) => {
 
   if (!task) {
     return (
-      <div className="bg-white border border-slate-200 rounded-xl p-8 text-center text-slate-500 text-xs">
+      <div className="bg-light-surface-container-lowest border border-light-outline-variant pixel-shadow p-8 text-center text-light-on-surface-variant text-xs font-code">
         {t.teamDiscussion.emptyState}
       </div>
     );
@@ -143,24 +142,25 @@ export const TeamDiscussion: React.FC<TeamDiscussionProps> = ({ task }) => {
   return (
     <div className="space-y-4">
       {/* Top Banner: Multi-Role Team & 3-Round Brainstorm */}
-      <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs space-y-3">
+      <div className="bg-light-surface-container-lowest border border-light-outline-variant pixel-shadow p-4 space-y-3">
         <div className="flex items-center justify-between flex-wrap gap-3">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-lg bg-indigo-50 border border-indigo-200 flex items-center justify-center text-indigo-600">
+            <div className="w-9 h-9 bg-light-secondary-container border border-light-outline-variant flex items-center justify-center text-light-primary">
               <Users className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="font-bold text-xs text-slate-900">{t.teamDiscussion.headerTitle}</h3>
-              <p className="text-[11px] text-slate-500">
+              <h3 className="font-headline text-xs text-light-on-surface">{t.teamDiscussion.headerTitle}</h3>
+              <p className="font-body text-[11px] text-light-on-surface-variant">
                 {t.teamDiscussion.headerSubtitle}
               </p>
             </div>
           </div>
 
           <button
+            type="button"
             onClick={handleRunMeeting}
             disabled={isMeetingRunning}
-            className="inline-flex items-center gap-1.5 bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 text-white px-3.5 py-2 rounded-lg text-xs font-bold shadow-xs transition-all cursor-pointer disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 bg-light-primary hover:bg-light-primary-container text-light-on-primary border border-light-outline-variant pixel-shadow px-3.5 py-2 font-label text-[11px] transition-colors cursor-pointer disabled:opacity-50"
           >
             {isMeetingRunning ? (
               <>
@@ -181,12 +181,12 @@ export const TeamDiscussion: React.FC<TeamDiscussionProps> = ({ task }) => {
           value={meetingTopic}
           onChange={(e) => setMeetingTopic(e.target.value)}
           placeholder={t.teamDiscussion.topicPlaceholder}
-          className="w-full text-xs px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 focus:bg-white focus:outline-indigo-500 font-sans"
+          className="w-full text-xs px-3 py-2 border border-light-outline-variant bg-light-surface-container-low focus:bg-light-surface-container-lowest focus:outline-none focus:border-light-primary font-body text-light-on-surface"
         />
 
         {meetingError && (
-          <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-lg flex items-center gap-2 text-rose-800 text-xs">
-            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+          <div className="p-2.5 bg-light-error-container border border-light-error flex items-center gap-2 text-light-on-error-container text-xs">
+            <AlertCircle className="w-4 h-4 text-light-error shrink-0" />
             <span>{meetingError}</span>
           </div>
         )}
@@ -194,48 +194,51 @@ export const TeamDiscussion: React.FC<TeamDiscussionProps> = ({ task }) => {
 
       {/* Meeting Summary Card if meeting has run */}
       {meetingSummary && (
-        <div className="bg-indigo-900 text-white rounded-xl p-5 shadow-md space-y-3.5 border border-indigo-800">
+        <div className="bg-light-inverse-surface text-light-inverse-on-surface border-2 border-light-outline-variant pixel-shadow-lg p-5 space-y-3.5">
           <div className="flex items-center justify-between flex-wrap gap-2">
-            <span className="text-xs font-mono font-bold tracking-wider uppercase text-indigo-200 flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-amber-300" />
+            <span className="font-label text-xs uppercase text-warning-container flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-warning-container" />
               <span>{t.teamDiscussion.summaryTitle}</span>
             </span>
-            <span className="text-[10px] text-indigo-300 font-mono">
+            <span className="text-[10px] text-light-surface-container-high font-code">
               {t.teamDiscussion.topicLabel} {meetingSummary.topic}
             </span>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
             {meetingSummary.turns.map((turn, i) => (
-              <div key={i} className="p-3 bg-indigo-950/60 rounded-lg border border-indigo-800/80 space-y-1.5">
-                <span className="text-[10px] font-mono font-bold text-amber-300 block uppercase">
+              <div key={i} className="p-3 bg-light-on-surface/40 border border-light-outline space-y-1.5">
+                <span className="text-[10px] font-label text-warning-container block uppercase">
                   {t.teamDiscussion.roundPrefix} {turn.round_number}: {turn.speaker_name}
                 </span>
-                <p className="text-[11px] text-indigo-100 leading-relaxed font-sans">{turn.statement}</p>
+                <p className="text-[11px] text-light-surface leading-relaxed font-body">{turn.statement}</p>
               </div>
             ))}
           </div>
 
-          <div className="p-3 bg-indigo-950/90 rounded-lg border border-indigo-700/80 text-xs space-y-2">
-            <span className="font-bold text-amber-300 block">{t.teamDiscussion.consensusLabel}</span>
-            <p className="text-indigo-100 leading-relaxed font-sans">{meetingSummary.consensus_summary}</p>
+          <div className="p-3 bg-light-primary-container border border-light-outline text-xs space-y-2">
+            <span className="font-label text-[11px] text-warning-container block">{t.teamDiscussion.consensusLabel}</span>
+            <p className="text-light-on-primary-container leading-relaxed font-body">{meetingSummary.consensus_summary}</p>
             <div className="pt-1 flex items-center gap-2 flex-wrap">
-              <span className="text-[10px] text-indigo-300 font-mono">{t.teamDiscussion.followUpLabel}</span>
+              <span className="text-[10px] text-light-inverse-primary font-code">{t.teamDiscussion.followUpLabel}</span>
               <button
+                type="button"
                 onClick={() => handleFollowUpFromMeeting('pm')}
-                className="px-2 py-1 rounded bg-indigo-800 hover:bg-indigo-700 text-[10px] font-semibold text-white cursor-pointer"
+                className="px-2 py-1 bg-light-primary hover:bg-light-primary-container border border-light-inverse-primary/40 font-label text-[10px] text-light-on-primary cursor-pointer"
               >
                 {t.teamDiscussion.followUpPm}
               </button>
               <button
+                type="button"
                 onClick={() => handleFollowUpFromMeeting('developer')}
-                className="px-2 py-1 rounded bg-indigo-800 hover:bg-indigo-700 text-[10px] font-semibold text-white cursor-pointer"
+                className="px-2 py-1 bg-light-primary hover:bg-light-primary-container border border-light-inverse-primary/40 font-label text-[10px] text-light-on-primary cursor-pointer"
               >
                 {t.teamDiscussion.followUpDev}
               </button>
               <button
+                type="button"
                 onClick={() => handleFollowUpFromMeeting('qa')}
-                className="px-2 py-1 rounded bg-indigo-800 hover:bg-indigo-700 text-[10px] font-semibold text-white cursor-pointer"
+                className="px-2 py-1 bg-light-primary hover:bg-light-primary-container border border-light-inverse-primary/40 font-label text-[10px] text-light-on-primary cursor-pointer"
               >
                 {t.teamDiscussion.followUpQa}
               </button>
@@ -245,59 +248,62 @@ export const TeamDiscussion: React.FC<TeamDiscussionProps> = ({ task }) => {
       )}
 
       {/* Role Tabs for Chat */}
-      <div className="bg-white border border-slate-200 rounded-xl shadow-xs overflow-hidden flex flex-col h-[480px]">
+      <div className="bg-light-surface-container-lowest border border-light-outline-variant pixel-shadow overflow-hidden flex flex-col h-[480px]">
         {/* Role Selector Header */}
-        <div className="bg-slate-50 border-b border-slate-200 p-2.5 flex items-center justify-between">
+        <div className="bg-light-surface-container-low border-b border-light-outline-variant p-2.5 flex items-center justify-between">
           <div className="flex items-center gap-1.5 flex-wrap">
             <button
+              type="button"
               onClick={() => setActiveRole('pm')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+              className={`flex items-center gap-1.5 px-3 py-1.5 font-label text-[11px] border transition-colors cursor-pointer ${
                 activeRole === 'pm'
-                  ? 'bg-white text-indigo-700 shadow-xs border border-slate-200'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-light-secondary-container text-light-on-secondary-container border-light-outline-variant'
+                  : 'bg-transparent border-transparent text-light-on-surface-variant hover:text-light-on-surface'
               }`}
             >
-              <Briefcase className="w-3.5 h-3.5 text-indigo-600" />
+              <Briefcase className="w-3.5 h-3.5 text-light-primary" />
               <span>{t.teamDiscussion.rolePmShort}</span>
             </button>
 
             <button
+              type="button"
               onClick={() => setActiveRole('developer')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+              className={`flex items-center gap-1.5 px-3 py-1.5 font-label text-[11px] border transition-colors cursor-pointer ${
                 activeRole === 'developer'
-                  ? 'bg-white text-indigo-700 shadow-xs border border-slate-200'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-light-secondary-container text-light-on-secondary-container border-light-outline-variant'
+                  : 'bg-transparent border-transparent text-light-on-surface-variant hover:text-light-on-surface'
               }`}
             >
-              <Code className="w-3.5 h-3.5 text-indigo-600" />
+              <Code className="w-3.5 h-3.5 text-light-primary" />
               <span>{t.teamDiscussion.roleDev}</span>
             </button>
 
             <button
+              type="button"
               onClick={() => setActiveRole('qa')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+              className={`flex items-center gap-1.5 px-3 py-1.5 font-label text-[11px] border transition-colors cursor-pointer ${
                 activeRole === 'qa'
-                  ? 'bg-white text-indigo-700 shadow-xs border border-slate-200'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-light-secondary-container text-light-on-secondary-container border-light-outline-variant'
+                  : 'bg-transparent border-transparent text-light-on-surface-variant hover:text-light-on-surface'
               }`}
             >
-              <Shield className="w-3.5 h-3.5 text-indigo-600" />
+              <Shield className="w-3.5 h-3.5 text-light-primary" />
               <span>{t.teamDiscussion.roleQa}</span>
             </button>
           </div>
 
-          <span className="text-[11px] text-slate-400 font-mono hidden sm:inline">
+          <span className="text-[11px] text-light-on-surface-variant font-code hidden sm:inline">
             {t.teamDiscussion.personaLabel} {activeRole.toUpperCase()}
           </span>
         </div>
 
         {/* Active Role Skills Bar */}
-        <div className="px-3 py-1.5 bg-indigo-50/60 border-b border-slate-200 flex items-center gap-1.5 flex-wrap">
-          <span className="text-[10px] font-mono font-bold text-indigo-700 uppercase">{t.teamDiscussion.skillsLabel}</span>
+        <div className="px-3 py-1.5 bg-light-surface-container border-b border-light-outline-variant flex items-center gap-1.5 flex-wrap">
+          <span className="text-[10px] font-label text-light-primary uppercase">{t.teamDiscussion.skillsLabel}</span>
           {ROLE_SKILLS_MAP[activeRole].map((skill) => (
             <span
               key={skill}
-              className="px-2 py-0.5 rounded-full bg-white border border-indigo-200 text-[10px] font-medium text-indigo-800"
+              className="px-2 py-0.5 bg-light-surface-container-lowest border border-light-outline-variant font-code text-[10px] text-light-on-surface"
             >
               {skill}
             </span>
@@ -305,11 +311,11 @@ export const TeamDiscussion: React.FC<TeamDiscussionProps> = ({ task }) => {
         </div>
 
         {/* Chat History Box */}
-        <div className="flex-1 p-4 overflow-y-auto space-y-3 bg-slate-50/50">
+        <div className="flex-1 p-4 overflow-y-auto space-y-3 bg-light-surface pixel-checker">
           {messages.length === 0 ? (
-            <div className="h-full flex flex-col items-center justify-center text-center text-slate-400 text-xs space-y-1">
-              <Bot className="w-8 h-8 text-slate-300 mb-1" />
-              <p className="font-semibold text-slate-600">
+            <div className="h-full flex flex-col items-center justify-center text-center text-light-on-surface-variant text-xs space-y-1">
+              <Bot className="w-8 h-8 text-light-on-surface-variant/50 mb-1" />
+              <p className="font-title font-bold text-light-on-surface">
                 {t.teamDiscussion.emptyChatTitle.replace('{role}', getRoleDisplayName(activeRole))}
               </p>
               <p className="text-[11px] max-w-sm">
@@ -321,14 +327,14 @@ export const TeamDiscussion: React.FC<TeamDiscussionProps> = ({ task }) => {
               const isMe = m.sender === 'owner';
               return (
                 <div key={idx} className={`flex flex-col ${isMe ? 'items-end' : 'items-start'}`}>
-                  <span className="text-[10px] text-slate-400 font-mono mb-0.5 px-1">
+                  <span className="text-[10px] text-light-on-surface-variant font-code mb-0.5 px-1">
                     {m.senderName} • {m.timestamp}
                   </span>
                   <div
-                    className={`max-w-[80%] rounded-xl px-3.5 py-2.5 text-xs leading-relaxed ${
+                    className={`max-w-[80%] px-3.5 py-2.5 text-xs leading-relaxed border border-light-outline-variant ${
                       isMe
-                        ? 'bg-indigo-600 text-white rounded-tr-none'
-                        : 'bg-white border border-slate-200 text-slate-800 rounded-tl-none shadow-xs'
+                        ? 'bg-light-primary text-light-on-primary pixel-shadow'
+                        : 'bg-light-surface-container-lowest text-light-on-surface pixel-shadow'
                     }`}
                   >
                     {m.text}
@@ -340,19 +346,19 @@ export const TeamDiscussion: React.FC<TeamDiscussionProps> = ({ task }) => {
         </div>
 
         {/* Input Message Form */}
-        <form onSubmit={handleSendMessage} className="p-3 bg-white border-t border-slate-200 flex gap-2">
+        <form onSubmit={handleSendMessage} className="p-3 bg-light-surface-container-low border-t border-light-outline-variant flex gap-2">
           <input
             type="text"
             value={inputMessage}
             onChange={(e) => setInputMessage(e.target.value)}
             placeholder={t.teamDiscussion.inputPlaceholder.replace('{role}', getRoleDisplayName(activeRole))}
             disabled={isSending}
-            className="flex-1 text-xs p-2.5 rounded-lg border border-slate-200 focus:outline-indigo-500 font-sans"
+            className="flex-1 text-xs p-2.5 bg-light-surface-container-lowest border border-light-outline-variant focus:outline-none focus:border-light-primary font-body text-light-on-surface"
           />
           <button
             type="submit"
             disabled={!inputMessage.trim() || isSending}
-            className="inline-flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer disabled:opacity-40"
+            className="inline-flex items-center gap-1.5 bg-light-primary hover:bg-light-primary-container text-light-on-primary border border-light-outline-variant pixel-shadow px-4 py-2 font-label text-[11px] transition-colors cursor-pointer disabled:opacity-40"
           >
             {isSending ? <RotateCw className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
             <span>{t.teamDiscussion.sendBtn}</span>

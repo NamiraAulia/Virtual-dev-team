@@ -81,27 +81,27 @@ export const SentryModal: React.FC<SentryModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-light-scrim/50 p-4"
       onClick={onClose}
     >
       <div
-        className="bg-white border border-slate-200 rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-5"
+        className="bg-light-surface-container-lowest border border-light-outline-variant rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-5"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+        <div className="flex items-center justify-between pb-3 border-b border-light-outline-variant/40">
           <div className="flex items-center gap-2">
-            <span className="p-2 bg-rose-100 text-rose-700 rounded-xl">
+            <span className="p-2 bg-light-error-container text-light-error rounded-xl">
               <Zap className="w-5 h-5" />
             </span>
             <div>
-              <h3 className="text-sm font-bold text-slate-900">{t.sentryModal.title}</h3>
-              <p className="text-[11px] font-mono text-slate-500">{t.sentryModal.subtitle}</p>
+              <h3 className="text-sm font-bold text-light-on-surface">{t.sentryModal.title}</h3>
+              <p className="text-[11px] font-code text-light-on-surface-variant">{t.sentryModal.subtitle}</p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="text-slate-400 hover:text-slate-600 p-1.5 rounded-lg hover:bg-slate-100 cursor-pointer"
+            className="text-light-on-surface-variant hover:text-light-on-surface-variant p-1.5 rounded-lg hover:bg-light-surface-container cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -109,7 +109,7 @@ export const SentryModal: React.FC<SentryModalProps> = ({
 
         {/* Webhook URL Field */}
         <div className="space-y-1.5">
-          <label className="text-xs font-mono font-bold text-slate-700 block">
+          <label className="text-xs font-code font-bold text-light-on-surface block">
             {t.sentryModal.endpointLabel}
           </label>
           <div className="flex items-center gap-2">
@@ -117,11 +117,11 @@ export const SentryModal: React.FC<SentryModalProps> = ({
               type="text"
               readOnly
               value={webhookUrl}
-              className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-mono text-slate-800 select-all"
+              className="flex-1 bg-light-surface-container-low border border-light-outline-variant rounded-xl px-3 py-2 text-xs font-code text-light-on-surface select-all"
             />
             <button
               onClick={handleCopy}
-              className="flex items-center gap-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 px-3 py-2 rounded-xl text-xs font-bold font-mono transition-colors border border-indigo-200 cursor-pointer"
+              className="flex items-center gap-1 bg-light-secondary-container hover:bg-light-secondary-container text-light-primary px-3 py-2 rounded-xl text-xs font-bold font-code transition-colors border border-light-outline-variant cursor-pointer"
             >
               {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
               <span>{copied ? t.sentryModal.copied : t.sentryModal.copy}</span>
@@ -130,11 +130,11 @@ export const SentryModal: React.FC<SentryModalProps> = ({
         </div>
 
         {/* Step-by-step Guide */}
-        <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-2 text-xs font-mono text-slate-700">
-          <div className="font-bold text-slate-900 flex items-center gap-1.5">
+        <div className="p-3 bg-light-surface-container-low border border-light-outline-variant rounded-xl space-y-2 text-xs font-code text-light-on-surface">
+          <div className="font-bold text-light-on-surface flex items-center gap-1.5">
             <span>{t.sentryModal.guideTitle}</span>
           </div>
-          <ol className="list-decimal list-inside space-y-1 text-[11px] text-slate-600">
+          <ol className="list-decimal list-inside space-y-1 text-[11px] text-light-on-surface-variant">
             <li>{t.sentryModal.step1}</li>
             <li>{t.sentryModal.step2}</li>
             <li>{t.sentryModal.step3}</li>
@@ -143,18 +143,18 @@ export const SentryModal: React.FC<SentryModalProps> = ({
         </div>
 
         {/* Test Alert Simulator Button */}
-        <div className="pt-2 border-t border-slate-100 flex flex-col gap-2">
+        <div className="pt-2 border-t border-light-outline-variant/40 flex flex-col gap-2">
           <button
             onClick={handleSimulateAlert}
             disabled={isSimulating}
-            className="w-full flex items-center justify-center gap-2 bg-rose-600 hover:bg-rose-700 active:bg-rose-800 text-white font-mono font-bold text-xs py-2.5 rounded-xl transition-all shadow-xs disabled:opacity-50 cursor-pointer"
+            className="w-full flex items-center justify-center gap-2 bg-light-error hover:bg-light-on-error-container active:bg-rose-800 text-white font-code font-bold text-xs py-2.5 rounded-xl transition-all pixel-shadow disabled:opacity-50 cursor-pointer"
           >
             <Terminal className="w-4 h-4" />
             <span>{isSimulating ? t.sentryModal.simulatingBtn : t.sentryModal.simulateBtn}</span>
           </button>
 
           {simulationResult && (
-            <div className="p-2.5 bg-slate-900 text-slate-200 rounded-xl font-mono text-[11px] text-center border border-slate-800">
+            <div className="p-2.5 bg-light-inverse-surface text-slate-200 rounded-xl font-code text-[11px] text-center border border-slate-800">
               {simulationResult}
             </div>
           )}
