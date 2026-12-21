@@ -396,6 +396,88 @@ class TestCriticalAnalysisMode(unittest.TestCase):
         self.assertEqual(kpi.metrics.total_tokens, 2000)
         self.assertGreater(kpi.metrics.estimated_cost_usd, 0.0)
 
+    def test_parse_json_plan_unwraps_wrapper_and_gives_clear_error_instead_of_none(self) -> None:
+        from app.use_cases.plan_generator import PlanGeneratorUseCase
+
+        pg = PlanGeneratorUseCase()
+
+        # Wrapper object {"plan": {...}}
+        wrapped = '{"plan": {"problem_summary": "Wrapped summary", "options": []}}'
+        parsed = pg._parse_json_plan(wrapped, "task-wrap")
+        self.assertEqual(parsed["problem_summary"], "Wrapped summary")
+        self.assertEqual(parsed["task_id"], "task-wrap")
+
+        # Prose with stray braces followed by valid StandardPlan JSON
+        noisy = 'Note: {foo} is not JSON. Here is the plan: {"problem_summary": "Clean", "options": []}'
+        parsed_noisy = pg._parse_json_plan(noisy, "task-noisy")
+        self.assertEqual(parsed_noisy["problem_summary"], "Clean")
+
+        # Empty response should never say ": None"
+        with self.assertRaises(ValueError) as empty_ctx:
+            pg._parse_json_plan("   ", "task-empty")
+        self.assertNotIn("None", str(empty_ctx.exception))
+        self.assertIn("empty response", str(empty_ctx.exception))
+
+        # Non-plan JSON (e.g. tool call) should never say ": None"
+        with self.assertRaises(ValueError) as tool_ctx:
+            pg._parse_json_plan('{"tool": "read_file", "file_path": "a.py"}', "task-tool")
+        self.assertNotIn("None", str(tool_ctx.exception))
+        self.assertIn("missing required keys", str(tool_ctx.exception))
+
+    def test_compat_model_retries_once_when_returning_tool_call_json(self) -> None:
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, patch
+        from app.use_cases.plan_generator import PlanGeneratorUseCase
+
+        task = self.db.create_task(
+            TaskCreate(
+                title="Fix qa_reviewer todo",
+                description="Refactor todo_fixme in backend/app/infrastructure/ai/qa_reviewer.py",
+                repo_full_name="owner/repo",
+                execution_mode=ExecutionMode.PLAN_THEN_PATCH,
+                analysis_type=AnalysisType.BUG_RCA,
+            )
+        )
+        valid_plan = _build_sample_plan(task.id).model_dump_json()
+        calls: list[dict[str, str]] = []
+
+        async def _fake_compat_chat(**kwargs):
+            calls.append({
+                "system_instruction": kwargs.get("system_instruction", ""),
+                "user_prompt": kwargs.get("user_prompt", ""),
+            })
+            if len(calls) == 1:
+                return '{"tool": "read_file", "file_path": "backend/app/infrastructure/ai/qa_reviewer.py"}'
+            return valid_plan
+
+        pg = PlanGeneratorUseCase()
+        fake_settings = SimpleNamespace(
+            github_personal_access_token="",
+            openai_compatible_api_key="test-key",
+            openai_compatible_base_url="https://inference.freepi.ai/v1",
+            openai_compatible_model="deepseek-v4.1-flash",
+            google_generative_ai_api_key="",
+        )
+        with (
+            patch("app.use_cases.plan_generator.call_openai_compatible_chat", side_effect=_fake_compat_chat),
+            patch("app.use_cases.plan_generator.notifier.send_plan_ready_alert", new=AsyncMock()),
+        ):
+            _, plan = asyncio.run(
+                pg.execute(
+                    task_id=task.id,
+                    db=self.db,
+                    settings=fake_settings,
+                    model_name="deepseek-v4.1-flash",
+                    language="id",
+                )
+            )
+
+        self.assertEqual(len(calls), 2)
+        self.assertIn("SINGLE-TURN JSON MODE", calls[0]["system_instruction"])
+        self.assertIn("CORRECTION REQUIRED", calls[1]["user_prompt"])
+        self.assertFalse(plan.is_fallback)
+        self.assertEqual(plan.model_used, "deepseek-v4.1-flash")
+
 
 if __name__ == "__main__":
     unittest.main()

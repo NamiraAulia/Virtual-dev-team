@@ -207,6 +207,9 @@ export function useDashboardMutations({
     onSuccess: (result) => {
       qc.invalidateQueries({ queryKey: ["projects"] });
       qc.invalidateQueries({ queryKey: ["tasks", selectedProjectId] });
+      if (result.health_report) {
+        qc.setQueryData(["project_health", result.project_id], result.health_report);
+      }
       alert(result.message);
     },
   });

@@ -15,6 +15,7 @@ from pydantic import BaseModel
 
 from app.config import Settings, get_settings
 from app.domain.project import AgentStateRecord, ProjectCreate, ProjectRecord, ProjectUpdate
+from app.infrastructure.ai.repo_scanner import CodeHealthReport
 from app.infrastructure.database.supabase_client import DatabasePersistenceError, SupabaseClient
 from app.infrastructure.security.auth import verify_api_key
 from app.use_cases.repo_scanner import ScanResult, repo_scanner_use_case
@@ -99,6 +100,26 @@ class ScanTriggerRequest(BaseModel):
     max_files: int = 20
     language: str = "id"
     force: bool = False
+
+
+@router.get("/{project_id}/health", response_model=CodeHealthReport)
+def get_project_code_health(
+    project_id: str,
+    max_files: int = 60,
+    db: SupabaseClient = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> CodeHealthReport:
+    """Run $0-token static code health & architecture analysis for a project."""
+    project = db.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    bounded_files = max(1, min(max_files, 100))
+    return repo_scanner_use_case.analyze_health_only(
+        project_id=project_id,
+        db=db,
+        settings=settings,
+        max_files=bounded_files,
+    )
 
 
 @router.post("/{project_id}/scan", response_model=ScanResult)

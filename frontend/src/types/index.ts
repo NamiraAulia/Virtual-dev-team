@@ -175,6 +175,25 @@ export interface ProjectCreateInput {
   autonomy_level?: ProjectAutonomyLevel;
 }
 
+export interface StaticSignal {
+  file_path: string;
+  line_number: number;
+  category: string;
+  severity: "low" | "medium" | "high" | "critical";
+  message: string;
+  snippet: string;
+}
+
+export interface CodeHealthReport {
+  health_score: number;
+  grade: string;
+  files_analyzed: number;
+  total_functions: number;
+  total_loc: number;
+  issue_counts: Record<string, number>;
+  issues: StaticSignal[];
+}
+
 export interface ScanResult {
   project_id: string;
   status: string;
@@ -185,6 +204,7 @@ export interface ScanResult {
   tokens_used: number;
   proposed_task_ids: string[];
   message: string;
+  health_report?: CodeHealthReport | null;
 }
 
 export interface AgentStateRecord {

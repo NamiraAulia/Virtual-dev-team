@@ -15,17 +15,38 @@ CREATE TABLE IF NOT EXISTS tasks (
     title TEXT NOT NULL,
     description TEXT NOT NULL,
     repo_full_name TEXT NOT NULL,
+    project_id UUID,
+    source TEXT NOT NULL DEFAULT 'manual',
+    fingerprint TEXT,
+    execution_mode TEXT NOT NULL DEFAULT 'plan_then_patch',
+    analysis_type TEXT NOT NULL DEFAULT 'bug_rca',
+    business_context TEXT,
     status TEXT NOT NULL DEFAULT 'pending'
         CHECK (status IN ('proposed', 'pending', 'exploring', 'plan_ready', 'patch_ready', 'approved', 'pr_created', 'merged_deploying', 'healed_verified', 'auto_rolled_back', 'rejected')),
+    pr_number INTEGER,
+    pr_url TEXT,
     summary TEXT,
+    confidence_score DOUBLE PRECISION,
+    verification_breakdown JSONB,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS project_id UUID;
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'manual';
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS fingerprint TEXT;
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS execution_mode TEXT NOT NULL DEFAULT 'plan_then_patch';
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS analysis_type TEXT NOT NULL DEFAULT 'bug_rca';
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS business_context TEXT;
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS pr_number INTEGER;
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS pr_url TEXT;
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS summary TEXT;
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS confidence_score DOUBLE PRECISION;
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS verification_breakdown JSONB;
 
 -- Index for listing tasks by status
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks (status);
+CREATE INDEX IF NOT EXISTS idx_tasks_project_id ON tasks (project_id);
 CREATE INDEX IF NOT EXISTS idx_tasks_created_at ON tasks (created_at DESC);
 
 

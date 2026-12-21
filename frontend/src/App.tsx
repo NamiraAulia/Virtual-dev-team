@@ -18,6 +18,8 @@ import { LiveActivityFeed } from "./components/LiveActivityFeed";
 import { PlanViewer } from "./components/PlanViewer";
 import { TeamDiscussion } from "./components/TeamDiscussion";
 import { MiniOffice2D } from "./components/MiniOffice2D";
+import { CodeHealthView } from "./components/CodeHealthView";
+import type { CodeHealthReport } from "./types";
 
 const TaskModal = lazy(() =>
   import("./components/TaskModal").then((m) => ({ default: m.TaskModal })),
@@ -104,6 +106,19 @@ function DashboardContent() {
   const { data: tasks = [], isLoading: isTasksLoading } = useQuery<Task[]>({
     queryKey: ["tasks", effectiveProjectId],
     queryFn: () => api.getTasks(effectiveProjectId),
+  });
+
+  const {
+    data: codeHealthReport = null,
+    isFetching: isHealthLoading,
+    refetch: refetchCodeHealth,
+  } = useQuery<CodeHealthReport | null>({
+    queryKey: ["project_health", effectiveProjectId],
+    queryFn: () =>
+      effectiveProjectId ? api.getProjectHealth(effectiveProjectId) : Promise.resolve(null),
+    enabled: currentTab === "health" && !!effectiveProjectId,
+    staleTime: Infinity,
+    gcTime: 1000 * 60 * 30,
   });
 
   const effectiveTaskId =
@@ -462,6 +477,37 @@ function DashboardContent() {
                 </div>
               </div>
             </div>
+          )}
+
+          {currentTab === "health" && (
+            <CodeHealthView
+              project={activeProject}
+              report={codeHealthReport}
+              isLoading={isHealthLoading}
+              isCreatingTask={createMutation.isPending}
+              onRefreshHealth={() => refetchCodeHealth()}
+              onCreateRefactorTask={(issue) => {
+                if (!activeProject) return;
+                createMutation.mutate(
+                  {
+                    data: {
+                      title: `[HEALTH] Refactor ${issue.category} in ${issue.file_path}`,
+                      description: `${issue.message}\n\n**File:** \`${issue.file_path}:${issue.line_number}\`\n**Category:** ${issue.category}\n**Severity:** ${issue.severity}\n\n\`\`\`\n${issue.snippet}\n\`\`\``,
+                      repo_full_name: activeProject.repo_full_name,
+                      project_id: activeProject.id,
+                      execution_mode: "plan_then_patch",
+                      analysis_type: "bug_rca",
+                    },
+                    autoRun: false,
+                  },
+                  {
+                    onSuccess: () => {
+                      setCurrentTab("dashboard");
+                    },
+                  },
+                );
+              }}
+            />
           )}
 
           {currentTab === "office" && (

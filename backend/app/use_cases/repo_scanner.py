@@ -26,6 +26,7 @@ from app.domain.project import ProjectUpdate
 from app.domain.task import TaskCreate, TaskStatus
 from app.infrastructure.ai.gemini_engine import GeminiEngine
 from app.infrastructure.ai.repo_scanner import (
+    CodeHealthReport,
     ScanFinding,
     SinglePassTriageResult,
     StaticPreFilter,
@@ -50,6 +51,7 @@ class ScanResult(BaseModel):
     tokens_used: int = 0
     proposed_task_ids: list[str] = Field(default_factory=list)
     message: str = ""
+    health_report: Optional[CodeHealthReport] = None
 
 
 class RepoScannerUseCase:
@@ -140,8 +142,9 @@ class RepoScannerUseCase:
             elif isinstance(raw, str) and not raw.startswith("Error:"):
                 file_contents[path] = raw
 
-        # 4. Zero-token StaticPreFilter
+        # 4. Zero-token StaticPreFilter + Code Health Report
         signals = StaticPreFilter.scan_files(file_contents)
+        health_report = StaticPreFilter.compute_health_report(file_contents, signals)
         if not signals and not (force and file_contents):
             db.update_project(
                 project_id,
@@ -154,6 +157,7 @@ class RepoScannerUseCase:
                 head_commit_sha=head_sha,
                 files_scanned=len(file_contents),
                 static_signals_found=0,
+                health_report=health_report,
                 message=(
                     f"Static pre-filter scanned {len(file_contents)} file(s) and found no suspicious signals ($0 token cost)."
                 ),
@@ -233,8 +237,47 @@ class RepoScannerUseCase:
             tasks_proposed=len(proposed_ids),
             tokens_used=tokens_used,
             proposed_task_ids=proposed_ids,
+            health_report=health_report,
             message=triage.summary or f"Proposed {len(proposed_ids)} task(s) for human review.",
         )
+
+    def analyze_health_only(
+        self,
+        project_id: str,
+        db: SupabaseClient,
+        settings: Settings,
+        gh: Optional[GitHubAdapter] = None,
+        max_files: int = 25,
+    ) -> CodeHealthReport:
+        """Run $0-token static health & architecture analysis on core repository files."""
+        project = db.get_project(project_id)
+        if not project:
+            return CodeHealthReport()
+
+        gh_adapter = gh or GitHubAdapter(
+            token=settings.github_personal_access_token,
+            repo_full_name=project.repo_full_name,
+        )
+        head_sha = gh_adapter.get_head_commit_sha(project.default_branch)
+        candidate_paths = gh_adapter.get_changed_files_since(
+            base_sha=None,
+            head_sha=head_sha,
+            max_cold_start_files=max_files,
+        )
+        scannable_paths = [
+            p for p in candidate_paths if StaticPreFilter.is_scannable_path(p)
+        ][:max_files]
+
+        file_contents: dict[str, str] = {}
+        for path in scannable_paths:
+            raw = gh_adapter.read_file(path)
+            if isinstance(raw, dict):
+                if "error" not in raw and isinstance(raw.get("content"), str):
+                    file_contents[path] = raw["content"]
+            elif isinstance(raw, str) and not raw.startswith("Error:"):
+                file_contents[path] = raw
+
+        return StaticPreFilter.compute_health_report(file_contents)
 
     async def _run_single_pass_triage(
         self,

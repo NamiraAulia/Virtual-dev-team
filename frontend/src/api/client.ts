@@ -18,6 +18,7 @@ import type {
   ProjectAutonomyLevel,
   ProjectCreateInput,
   ScanResult,
+  CodeHealthReport,
   AgentStateRecord,
 } from "../types";
 
@@ -130,6 +131,16 @@ export const api = {
     const response = await apiClient.post<ScanResult>(
       `/projects/${projectId}/scan`,
       { max_files: 20, language, force },
+    );
+    return response.data;
+  },
+
+  getProjectHealth: async (
+    projectId: string,
+    maxFiles: number = 60,
+  ): Promise<CodeHealthReport> => {
+    const response = await apiClient.get<CodeHealthReport>(
+      `/projects/${projectId}/health?max_files=${maxFiles}`,
     );
     return response.data;
   },

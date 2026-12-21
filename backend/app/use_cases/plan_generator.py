@@ -184,6 +184,14 @@ Act as a sharp Senior Staff Engineer + Product Manager + QA Lead helping the dev
 """
 
 
+SINGLE_TURN_JSON_DIRECTIVE = """
+SINGLE-TURN JSON MODE (CRITICAL):
+- You do NOT have access to tool calling in this request. All available repository files and context are already provided in the prompt.
+- Do NOT output tool call objects (such as {"tool": ...} or {"action": "read_file", ...}) and do NOT wrap the output in {"plan": ...} or {"data": ...}.
+- Output ONLY a single valid JSON object matching the StandardPlan schema with top-level keys "problem_summary", "knowns", "unknowns", "options", "impact", "recommendation", "recommendation_reason", "test_suggestions", "questions_for_owner", "critical_questions", "business_process_flow", "blast_radius", "gap_analysis", and "decision_matrix".
+"""
+
+
 class PlanGeneratorUseCase:
     """Orchestrates Phase 2 Plan-First generation."""
 
@@ -476,16 +484,42 @@ class PlanGeneratorUseCase:
                     else target_model
                 )
                 plan_model_used = resolved_compat_model
+                compat_system_instruction = full_system_instruction + SINGLE_TURN_JSON_DIRECTIVE
                 final_text = await call_openai_compatible_chat(
                     api_key=compat_key,
                     base_url=compat_base_url,
                     model=resolved_compat_model,
-                    system_instruction=full_system_instruction,
+                    system_instruction=compat_system_instruction,
                     user_prompt=user_content,
                     temperature=0.0,
                     json_mode=True,
                     usage_out=token_usage,
                 )
+                try:
+                    plan_dict = self._parse_json_plan(final_text, task.id)
+                except ValueError as first_parse_err:
+                    logger.warning(
+                        "PlanGenerator: First compat response failed StandardPlan parse (%s); retrying once with strict JSON reminder.",
+                        first_parse_err,
+                    )
+                    retry_prompt = (
+                        f"{user_content}\n\n"
+                        f"CORRECTION REQUIRED: Your previous output could not be parsed as StandardPlan ({first_parse_err}). "
+                        "Do NOT output tool calls or wrapper objects. Return ONLY the complete StandardPlan JSON object with top-level keys "
+                        "'problem_summary', 'options' (A, B, C), 'impact', 'recommendation', 'recommendation_reason', 'test_suggestions', "
+                        "'questions_for_owner', 'critical_questions', 'business_process_flow', 'blast_radius', 'gap_analysis', and 'decision_matrix'."
+                    )
+                    final_text = await call_openai_compatible_chat(
+                        api_key=compat_key,
+                        base_url=compat_base_url,
+                        model=resolved_compat_model,
+                        system_instruction=compat_system_instruction,
+                        user_prompt=retry_prompt,
+                        temperature=0.0,
+                        json_mode=True,
+                        usage_out=token_usage,
+                    )
+                    plan_dict = self._parse_json_plan(final_text, task.id)
             else:
                 client = genai.Client(api_key=settings.google_generative_ai_api_key)
                 active_model = target_model
@@ -544,13 +578,18 @@ class PlanGeneratorUseCase:
                         client=client,
                         preferred_model=active_model,
                         contents=contents + [types.Content(role="user", parts=[types.Part.from_text(text="Formulasikan JSON Standard Plan sekarang.")])],
-                        config=types.GenerateContentConfig(temperature=0.0, system_instruction=full_system_instruction),
+                        config=types.GenerateContentConfig(
+                            temperature=0.0,
+                            system_instruction=full_system_instruction + SINGLE_TURN_JSON_DIRECTIVE,
+                            response_mime_type="application/json",
+                        ),
                     )
                     plan_model_used = active_model
                     _record_gemini_usage(synth_resp)
                     final_text = synth_resp.text or ""
 
-            plan_dict = self._parse_json_plan(final_text, task.id)
+                plan_dict = self._parse_json_plan(final_text, task.id)
+
             plan = StandardPlan(**plan_dict)
             if plan.decision_matrix is not None:
                 plan.decision_matrix = compute_decision_matrix(plan.decision_matrix)
@@ -566,7 +605,11 @@ class PlanGeneratorUseCase:
                             client=fallback_client,
                             preferred_model="gemini-flash-latest",
                             contents=contents,
-                            config=types.GenerateContentConfig(temperature=0.0, system_instruction=full_system_instruction),
+                            config=types.GenerateContentConfig(
+                                temperature=0.0,
+                                system_instruction=full_system_instruction + SINGLE_TURN_JSON_DIRECTIVE,
+                                response_mime_type="application/json",
+                            ),
                         ),
                         timeout=45.0,
                     )
@@ -945,6 +988,22 @@ class PlanGeneratorUseCase:
             fallback_reason=fallback_reason,
         )
 
+    @staticmethod
+    def _unwrap_plan_dict(parsed: Any) -> dict[str, Any] | None:
+        """Return a dict containing StandardPlan keys, unwrapping common wrapper objects."""
+        if isinstance(parsed, dict):
+            if "problem_summary" in parsed or "options" in parsed:
+                return parsed
+            for key in ("plan", "standard_plan", "StandardPlan", "data", "result", "response", "output"):
+                inner = parsed.get(key)
+                if isinstance(inner, dict) and ("problem_summary" in inner or "options" in inner):
+                    return inner
+        elif isinstance(parsed, list):
+            for item in parsed:
+                if isinstance(item, dict) and ("problem_summary" in item or "options" in item):
+                    return item
+        return None
+
     def _parse_json_plan(self, text: str, task_id: str) -> dict[str, Any]:
         """Safely extract JSON object conforming to StandardPlan, stripping reasoning blocks."""
         # Strip reasoning/thought blocks emitted by models like DeepSeek R1/V4
@@ -957,7 +1016,21 @@ class PlanGeneratorUseCase:
             if m.strip():
                 candidates.append(m.strip())
 
-        # Also extract balanced outermost JSON object(s)
+        # Extract balanced JSON objects using raw_decode from '{' positions
+        decoder = json.JSONDecoder()
+        brace_positions = [i for i, ch in enumerate(cleaned) if ch == "{"]
+        for pos in brace_positions[:12]:
+            try:
+                obj, _ = decoder.raw_decode(cleaned[pos:])
+                if isinstance(obj, dict):
+                    unwrapped = self._unwrap_plan_dict(obj)
+                    if unwrapped is not None:
+                        unwrapped["task_id"] = task_id
+                        return unwrapped
+            except json.JSONDecodeError:
+                pass
+
+        # Fallback: outermost brace slice & full cleaned text
         brace_match = re.search(r"(\{[\s\S]*\})", cleaned)
         if brace_match:
             candidates.append(brace_match.group(1).strip())
@@ -966,25 +1039,39 @@ class PlanGeneratorUseCase:
 
         data: dict[str, Any] | None = None
         last_err: Exception | None = None
+        rejection_reason: str | None = None
         for cand in candidates:
             for attempt_str in (cand, re.sub(r",\s*([}\]])", r"\1", cand)):
                 try:
                     parsed = json.loads(attempt_str)
-                    if isinstance(parsed, dict) and ("problem_summary" in parsed or "options" in parsed):
-                        data = parsed
+                    unwrapped = self._unwrap_plan_dict(parsed)
+                    if unwrapped is not None:
+                        data = unwrapped
                         break
+                    if isinstance(parsed, dict):
+                        rejection_reason = f"JSON missing required keys 'problem_summary'/'options' (got keys: {list(parsed.keys())[:6]})"
+                    else:
+                        rejection_reason = f"expected JSON object, got {type(parsed).__name__}"
                 except json.JSONDecodeError as err:
                     last_err = err
             if data is not None:
                 break
 
         if data is None:
+            if not cleaned:
+                detail = "empty response"
+            elif rejection_reason:
+                detail = rejection_reason
+            elif last_err is not None:
+                detail = str(last_err)
+            else:
+                detail = "no JSON object found in response"
             logger.warning(
                 "PlanGenerator: Failed to parse AI plan JSON (%s). Preview: %s",
-                last_err,
+                detail,
                 cleaned[:240],
             )
-            raise ValueError(f"AI returned invalid JSON for StandardPlan: {last_err}")
+            raise ValueError(f"AI returned invalid JSON for StandardPlan: {detail}")
 
         data["task_id"] = task_id
         return data
