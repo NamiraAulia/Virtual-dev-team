@@ -7,7 +7,7 @@ Performs automated QA auditing on a generated PatchSet before a task
 transitions to `patch_ready`:
 1. Plan Scope Alignment: verifies modified files match the approved StandardPlan option.
 2. Security & Secret Scan: blocks hardcoded credentials, dangerous eval/exec, or XSS sinks.
-3. Diff Hygiene: flags leftover debug statements (console.log, print, TODO/FIXME) introduced by the patch.
+3. Diff Hygiene: flags leftover debug statements (console.log, print, unfinished task markers) introduced by the patch.
 4. Test Co-Generation: synthesizes concrete unit test cases tailored to the modified files and plan.
 """
 
