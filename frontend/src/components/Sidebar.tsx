@@ -14,12 +14,13 @@ import {
   Plus,
   Loader2,
   X,
+  HeartPulse,
 } from "lucide-react";
 import { useLanguage } from "../context/LanguageContext";
 import type { Project, ProjectAutonomyLevel, ProjectCreateInput } from "../types";
 import { AVAILABLE_MODELS } from "../constants/models";
 
-export type SidebarTab = "dashboard" | "office" | "team" | "logs" | "prs";
+export type SidebarTab = "dashboard" | "health" | "office" | "team" | "logs" | "prs";
 
 interface SidebarProps {
   currentTab: SidebarTab;
@@ -117,6 +118,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
       id: "dashboard" as const,
       label: t.sidebar.commandBoard,
       icon: LayoutDashboard,
+    },
+    {
+      id: "health" as const,
+      label: t.sidebar.codeHealth,
+      icon: HeartPulse,
     },
     {
       id: "office" as const,

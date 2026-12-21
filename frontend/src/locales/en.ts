@@ -29,6 +29,7 @@ export const en = {
   },
   sidebar: {
     commandBoard: 'Command Board',
+    codeHealth: 'Code Health',
     office2d: '2D Mini Office',
     aiTeam: 'AI Team & Meeting',
     auditLogs: 'Audit & Activity Logs',
@@ -597,6 +598,23 @@ export const en = {
     tokenUsageTooltip: 'Model: {model} • Prompt: {prompt} • Completion: {completion}',
     analysisCompletedDesc: 'Critical analysis completed in Read-Only mode. No patch or PR was created.',
     analysisCompletedRcaSummary: 'Critical analysis completed (Read-Only mode). Review the 5 analysis pillars or export to Markdown in the Plan panel.',
+  },
+  codeHealth: {
+    title: 'Code Health & Architecture Analyzer',
+    selectProjectHint: 'Select a project workspace in the sidebar to analyze its code health.',
+    analyzeBtn: 'Analyze Health ($0 Token)',
+    analyzingBtn: 'Analyzing...',
+    emptyTitle: 'No code health report yet',
+    emptyDesc: 'Click "Analyze Health ($0 Token)" above or run Scan Repo / AI Audit in the sidebar to inspect complexity, coupling, and architecture violations.',
+    scoreLabel: 'Health Score',
+    filesLabel: 'Files Scanned',
+    functionsLabel: 'Functions',
+    locLabel: 'Lines of Code',
+    issuesLabel: 'Issues Found',
+    allFilter: 'All',
+    noIssuesText: 'No issues detected in this category.',
+    createTaskBtn: 'Create Refactor Task',
+    taskCreatedBtn: 'Task Created',
   },
 };
 

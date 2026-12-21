@@ -153,3 +153,56 @@ class TestRepoScanner(unittest.IsolatedAsyncioTestCase):
         body = res.json()
         self.assertEqual(body["project_id"], proj.id)
         self.assertIn(body["status"], ("clean_no_llm_needed", "completed", "no_new_commits"))
+
+    def test_code_health_metrics_and_architecture_violations(self) -> None:
+        complex_lines = "\n".join(f"    if x == {i}:\n        pass" for i in range(35))
+        many_imports = "\n".join(f"import mod_{i}" for i in range(11))
+        many_funcs = "\n".join(f"def helper_{i}(v):\n    return v + {i}" for i in range(16))
+
+        files = {
+            "backend/app/domain/bad_entity.py": "from app.infrastructure.db import client\nclass Entity:\n    pass\n",
+            "backend/app/services/heavy.py": f"{many_imports}\ndef big(x):\n{complex_lines}\n{many_funcs}\n",
+            "backend/app/services/dup_a.py": (
+                "def compute_a(items):\n"
+                "    total_val = 0\n"
+                "    filtered_items = [item for item in items if item is not None]\n"
+                "    for entry in filtered_items:\n"
+                "        if entry > 10 and entry < 100:\n"
+                "            adjusted_value = entry * 2 + 15\n"
+                "            total_val += adjusted_value\n"
+                "    return total_val\n"
+            ),
+            "backend/app/services/dup_b.py": (
+                "def compute_b(items):\n"
+                "    total_val = 0\n"
+                "    filtered_items = [item for item in items if item is not None]\n"
+                "    for entry in filtered_items:\n"
+                "        if entry > 10 and entry < 100:\n"
+                "            adjusted_value = entry * 2 + 15\n"
+                "            total_val += adjusted_value\n"
+                "    return total_val\n"
+            ),
+            "backend/app/services/unused_mod.py": "def orphan_helper_fn(x):\n    return x * 3\n",
+        }
+        report = StaticPreFilter.compute_health_report(files)
+        categories = {sig.category for sig in report.issues}
+        self.assertIn("architecture_violation", categories)
+        self.assertIn("high_complexity", categories)
+        self.assertIn("highly_coupled", categories)
+        self.assertIn("large_file", categories)
+        self.assertIn("similar_code_blocks", categories)
+        self.assertIn("unused_function", categories)
+        self.assertLess(report.health_score, 100)
+        self.assertGreater(report.health_score, 50)
+        self.assertGreater(report.total_functions, 16)
+        self.assertGreater(report.total_loc, 50)
+
+    def test_health_score_is_normalized_and_ignores_info_only_categories(self) -> None:
+        files = {
+            f"backend/app/mod_{i}.py": f"# TODO: clean up\n@route\ndef fn_{i}(x):\n    return x + {i}\n"
+            for i in range(20)
+        }
+        report = StaticPreFilter.compute_health_report(files)
+        self.assertEqual(report.health_score, 100)
+        self.assertEqual(report.grade, "A")
+        self.assertEqual(report.issue_counts.get("todo_fixme"), 20)
