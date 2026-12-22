@@ -45,26 +45,26 @@ export const LiveTurnBanner: React.FC<LiveTurnBannerProps> = ({
   }
 
   return (
-    <div className="bg-white border border-slate-200 rounded-xl p-3.5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+    <div className="bg-light-surface-container-lowest border border-light-outline-variant pixel-shadow px-4 py-3 flex flex-col md:flex-row md:items-center justify-between gap-3">
       {/* Left: Turn Badge & Running Tool Status */}
       <div className="flex items-start md:items-center gap-3 min-w-0 flex-1">
-        <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-amber-50 border border-amber-200 text-amber-800 text-xs font-mono font-bold shrink-0">
-          <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
+        <div className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-warning-container border border-light-outline-variant text-on-warning-container font-label text-[11px] shrink-0">
+          <span className="w-2 h-2 bg-warning anim-pixel-blink" />
           {t.common.turn} {Math.min(currentStep, maxSteps)} / {maxSteps}
         </div>
 
         <div className="flex items-center gap-2 min-w-0 flex-1">
           {isExploring ? (
-            <RotateCw className="w-4 h-4 text-indigo-600 animate-spin shrink-0" />
+            <RotateCw className="w-4 h-4 text-light-primary animate-spin shrink-0" />
           ) : (
-            <FileCode className="w-4 h-4 text-slate-400 shrink-0" />
+            <FileCode className="w-4 h-4 text-light-on-surface-variant shrink-0" />
           )}
 
-          <div className="text-xs font-mono bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-lg text-slate-800 truncate w-full flex items-center gap-2">
-            <span className="text-slate-400 font-semibold select-none">
+          <div className="text-xs font-code bg-light-surface-container-low border border-light-outline-variant px-3 py-1.5 text-light-on-surface truncate w-full flex items-center gap-2">
+            <span className="text-light-on-surface-variant font-semibold select-none">
               {isExploring ? t.telemetryBanner.runningPrefix : t.telemetryBanner.statusPrefix}
             </span>
-            <span className="text-slate-900 font-medium truncate">
+            <span className="text-light-on-surface font-medium truncate">
               {runningDesc}
             </span>
           </div>
@@ -72,14 +72,14 @@ export const LiveTurnBanner: React.FC<LiveTurnBannerProps> = ({
       </div>
 
       {/* Right: Quick Telemetry Invariants & Elapsed Bar */}
-      <div className="flex items-center gap-3 text-xs font-mono shrink-0 justify-end border-t md:border-t-0 pt-2 md:pt-0 border-slate-100">
-        <div className="flex items-center gap-1.5 text-slate-700 bg-slate-50 px-2.5 py-1 rounded-md border border-slate-200">
-          <CheckCircle className="w-3.5 h-3.5 text-emerald-600" />
+      <div className="flex items-center gap-2 text-xs font-code shrink-0 justify-end border-t md:border-t-0 pt-2 md:pt-0 border-light-outline-variant">
+        <div className="flex items-center gap-1.5 text-on-success-container bg-success-container px-2.5 py-1 border border-light-outline-variant">
+          <CheckCircle className="w-3.5 h-3.5 text-success" />
           <span>{format(t.telemetryBanner.readFiles, { count: fileCount })}</span>
         </div>
 
-        <div className="flex items-center gap-1.5 text-slate-700 bg-slate-50 px-2.5 py-1 rounded-md border border-slate-200">
-          <span className="w-1.5 h-1.5 rounded-full bg-sky-500" />
+        <div className="flex items-center gap-1.5 text-light-on-secondary-container bg-light-secondary-container px-2.5 py-1 border border-light-outline-variant">
+          <span className="w-1.5 h-1.5 bg-light-primary" />
           <span>{format(t.telemetryBanner.astInvariants, { count: searchCount })}</span>
         </div>
       </div>
