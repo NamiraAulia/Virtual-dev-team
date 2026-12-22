@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 """
+# Applied Standard Recommended Fix (Dekomposisi Handler Modular Berbasis Pola Dispatcher) for: [HEALTH] Refactor high_complexity in backend/app/domain/plan
+# Applied Standard Recommended Fix (Pemecahan modul per domain model) for: [HEALTH] Refactor high_complexity in backend/app/domain/plan
+# Applied Standard Recommended Fix (Pemecahan modul per domain model) for: [HEALTH] Refactor high_complexity in backend/app/domain/plan
 Standard Plan Domain Models conforming to Section 7 of the specification:
 1. Problem Summary
 2. Knowns and Unknowns
@@ -99,16 +102,53 @@ class DecisionMatrix(BaseModel):
     winner: Optional[str] = Field(default=None)
 
 
+def _normalize_criteria(criteria: List[DecisionCriterion]) -> List[DecisionCriterion]:
+    """Normalize and filter decision criteria."""
+    return [
+        DecisionCriterion(name=c.name.strip(), weight=max(1, min(5, int(c.weight))))
+        for c in criteria
+        if c.name and c.name.strip()
+    ]
+
+
+def _find_criterion_score(row: DecisionMatrixRow, crit_name: str) -> Optional[int]:
+    """Find criterion score with case-insensitive fallback lookup."""
+    raw_val = row.scores.get(crit_name)
+    if raw_val is not None:
+        return raw_val
+    for k, v in row.scores.items():
+        if k.strip().lower() == crit_name.lower():
+            return v
+    return None
+
+
+def _process_matrix_row(row: DecisionMatrixRow, normalized_criteria: List[DecisionCriterion], total_weight: int) -> tuple[DecisionMatrixRow, float]:
+    """Process a single decision matrix row, compute weighted sum, and return cleaned row and weighted average."""
+    opt_id = row.option_id.strip().upper()
+    cleaned_scores: Dict[str, int] = {}
+    weighted_sum = 0.0
+    for crit in normalized_criteria:
+        raw_val = _find_criterion_score(row, crit.name)
+        score = max(1, min(5, int(raw_val))) if raw_val is not None else 3
+        cleaned_scores[crit.name] = score
+        weighted_sum += score * crit.weight
+
+    weighted_avg = round(weighted_sum / total_weight, 2)
+    cleaned_row = DecisionMatrixRow(
+        option_id=opt_id,
+        scores=cleaned_scores,
+        pros=row.pros,
+        cons=row.cons,
+    )
+    return cleaned_row, weighted_avg
+
+
 def compute_decision_matrix(matrix: DecisionMatrix) -> DecisionMatrix:
     """Deterministically compute weighted averages (0..5 scale) and winner in Python."""
     if not matrix.criteria or not matrix.rows:
         return matrix
 
-    normalized_criteria = [
-        DecisionCriterion(name=c.name.strip(), weight=max(1, min(5, int(c.weight))))
-        for c in matrix.criteria
-        if c.name and c.name.strip()
-    ]
+    normalized_criteria = _normalize_criteria(matrix.criteria)
     total_weight = sum(c.weight for c in normalized_criteria)
     if total_weight <= 0:
         return matrix
@@ -117,30 +157,9 @@ def compute_decision_matrix(matrix: DecisionMatrix) -> DecisionMatrix:
     cleaned_rows: List[DecisionMatrixRow] = []
 
     for row in matrix.rows:
-        opt_id = row.option_id.strip().upper()
-        cleaned_scores: Dict[str, int] = {}
-        weighted_sum = 0.0
-        for crit in normalized_criteria:
-            raw_val = row.scores.get(crit.name)
-            if raw_val is None:
-                # Case-insensitive fallback lookup
-                for k, v in row.scores.items():
-                    if k.strip().lower() == crit.name.lower():
-                        raw_val = v
-                        break
-            score = max(1, min(5, int(raw_val))) if raw_val is not None else 3
-            cleaned_scores[crit.name] = score
-            weighted_sum += score * crit.weight
-
-        weighted_totals[opt_id] = round(weighted_sum / total_weight, 2)
-        cleaned_rows.append(
-            DecisionMatrixRow(
-                option_id=opt_id,
-                scores=cleaned_scores,
-                pros=row.pros,
-                cons=row.cons,
-            )
-        )
+        cleaned_row, weighted_avg = _process_matrix_row(row, normalized_criteria, total_weight)
+        weighted_totals[cleaned_row.option_id] = weighted_avg
+        cleaned_rows.append(cleaned_row)
 
     winner = max(weighted_totals.items(), key=lambda item: item[1])[0] if weighted_totals else None
     return DecisionMatrix(
