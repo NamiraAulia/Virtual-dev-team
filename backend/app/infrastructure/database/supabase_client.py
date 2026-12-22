@@ -358,11 +358,12 @@ class SupabaseClient:
             try:
                 self._client.table("projects").update(db_updates).eq("id", project_id).execute()
             except Exception as e:
-                if "autonomy_level" in db_updates:
-                    legacy_updates = {k: v for k, v in db_updates.items() if k != "autonomy_level"}
+                optional_cols = {"autonomy_level", "last_health_report", "last_business_logic"}
+                if any(col in db_updates for col in optional_cols):
+                    legacy_updates = {k: v for k, v in db_updates.items() if k not in optional_cols}
                     try:
                         logger.warning(
-                            "Supabase update_project failed with autonomy_level (%s); retrying without autonomy_level.",
+                            "Supabase update_project failed with optional columns (%s); retrying without them.",
                             e,
                         )
                         self._client.table("projects").update(legacy_updates).eq("id", project_id).execute()

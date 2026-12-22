@@ -132,12 +132,16 @@ CREATE TABLE IF NOT EXISTS projects (
     discord_webhook_url TEXT,
     autonomy_level TEXT NOT NULL DEFAULT 'pr_only'
         CHECK (autonomy_level IN ('analysis_only', 'pr_only', 'auto_merge')),
+    last_health_report JSONB,
+    last_business_logic JSONB,
     is_active BOOLEAN NOT NULL DEFAULT true,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS autonomy_level TEXT NOT NULL DEFAULT 'pr_only';
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS last_health_report JSONB;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS last_business_logic JSONB;
 
 CREATE TABLE IF NOT EXISTS agent_states (
     project_id TEXT NOT NULL,

@@ -1,5 +1,5 @@
 import { useState, useEffect, lazy, Suspense } from "react";
-import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { GitPullRequest, ExternalLink, Plus, ChevronDown, ChevronUp, Trash2, MonitorPlay } from "lucide-react";
 import { api } from "./api/client";
 import type { Task, StandardPlan, Project } from "./types";
@@ -19,7 +19,7 @@ import { PlanViewer } from "./components/PlanViewer";
 import { TeamDiscussion } from "./components/TeamDiscussion";
 import { MiniOffice2D } from "./components/MiniOffice2D";
 import { CodeHealthView } from "./components/CodeHealthView";
-import type { CodeHealthReport } from "./types";
+import type { BusinessLogicReport, CodeHealthReport } from "./types";
 
 const TaskModal = lazy(() =>
   import("./components/TaskModal").then((m) => ({ default: m.TaskModal })),
@@ -114,12 +114,57 @@ function DashboardContent() {
     refetch: refetchCodeHealth,
   } = useQuery<CodeHealthReport | null>({
     queryKey: ["project_health", effectiveProjectId],
-    queryFn: () =>
-      effectiveProjectId ? api.getProjectHealth(effectiveProjectId) : Promise.resolve(null),
-    enabled: currentTab === "health" && !!effectiveProjectId,
+    queryFn: async () => {
+      if (!effectiveProjectId) return null;
+      const res = await api.getProjectHealth(effectiveProjectId);
+      qc.invalidateQueries({ queryKey: ["projects"] });
+      return res;
+    },
+    enabled: false,
     staleTime: Infinity,
     gcTime: 1000 * 60 * 30,
   });
+
+  const {
+    data: businessLogicReport = null,
+    isFetching: isExtractingLogic,
+    refetch: refetchBusinessLogic,
+  } = useQuery<BusinessLogicReport | null>({
+    queryKey: ["project_business_logic", effectiveProjectId, language],
+    queryFn: async () => {
+      if (!effectiveProjectId) return null;
+      const res = await api.extractBusinessLogic(effectiveProjectId, language);
+      qc.invalidateQueries({ queryKey: ["projects"] });
+      return res;
+    },
+    enabled: false,
+    staleTime: Infinity,
+    gcTime: 1000 * 60 * 30,
+  });
+
+  const localLogicMutation = useMutation({
+    mutationFn: ({
+      files,
+      repoName,
+    }: {
+      files: Record<string, string>;
+      repoName?: string;
+    }) => {
+      if (!effectiveProjectId) {
+        return Promise.reject(new Error("No active project"));
+      }
+      return api.extractLocalBusinessLogic(effectiveProjectId, files, repoName, language);
+    },
+    onSuccess: (data) => {
+      qc.setQueryData(["project_business_logic", effectiveProjectId, language], data);
+      qc.invalidateQueries({ queryKey: ["projects"] });
+    },
+  });
+
+  const effectiveCodeHealth =
+    codeHealthReport ?? activeProject?.last_health_report ?? null;
+  const effectiveBusinessLogic =
+    businessLogicReport ?? activeProject?.last_business_logic ?? null;
 
   const effectiveTaskId =
     (selectedTaskId && tasks.some((t) => t.id === selectedTaskId)
@@ -255,14 +300,14 @@ function DashboardContent() {
         />
 
         <main className="flex-1 p-6 space-y-5 overflow-y-auto">
-          <PipelineStages
-            status={activeTask?.status}
-            hasPatches={activePatches.length > 0}
-            hasPr={!!activeTask?.pr_number}
-          />
-
           {currentTab === "dashboard" && (
             <div className="space-y-5">
+              <PipelineStages
+                status={activeTask?.status}
+                hasPatches={activePatches.length > 0}
+                hasPr={!!activeTask?.pr_number}
+              />
+
               <LiveTurnBanner
                 status={activeTask?.status}
                 logs={taskLogs}
@@ -482,10 +527,16 @@ function DashboardContent() {
           {currentTab === "health" && (
             <CodeHealthView
               project={activeProject}
-              report={codeHealthReport}
+              report={effectiveCodeHealth}
+              businessLogic={effectiveBusinessLogic}
               isLoading={isHealthLoading}
+              isExtractingLogic={isExtractingLogic || localLogicMutation.isPending}
               isCreatingTask={createMutation.isPending}
               onRefreshHealth={() => refetchCodeHealth()}
+              onExtractBusinessLogic={() => refetchBusinessLogic()}
+              onExtractLocalBusinessLogic={(files, repoName) =>
+                localLogicMutation.mutate({ files, repoName })
+              }
               onCreateRefactorTask={(issue) => {
                 if (!activeProject) return;
                 createMutation.mutate(
@@ -497,6 +548,27 @@ function DashboardContent() {
                       project_id: activeProject.id,
                       execution_mode: "plan_then_patch",
                       analysis_type: "bug_rca",
+                    },
+                    autoRun: false,
+                  },
+                  {
+                    onSuccess: () => {
+                      setCurrentTab("dashboard");
+                    },
+                  },
+                );
+              }}
+              onCreateTaskFromLogic={(logic) => {
+                if (!activeProject) return;
+                createMutation.mutate(
+                  {
+                    data: {
+                      title: `[LOGIC] Review & Improve Business Logic (${logic.project_type})`,
+                      description: logic.markdown.slice(0, 6000),
+                      repo_full_name: activeProject.repo_full_name,
+                      project_id: activeProject.id,
+                      execution_mode: "plan_then_patch",
+                      analysis_type: "feature_analysis",
                     },
                     autoRun: false,
                   },

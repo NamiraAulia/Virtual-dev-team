@@ -15,6 +15,10 @@ from pydantic import BaseModel
 
 from app.config import Settings, get_settings
 from app.domain.project import AgentStateRecord, ProjectCreate, ProjectRecord, ProjectUpdate
+from app.infrastructure.ai.business_logic_extractor import (
+    BusinessLogicExtractor,
+    BusinessLogicReport,
+)
 from app.infrastructure.ai.repo_scanner import CodeHealthReport
 from app.infrastructure.database.supabase_client import DatabasePersistenceError, SupabaseClient
 from app.infrastructure.security.auth import verify_api_key
@@ -114,12 +118,81 @@ def get_project_code_health(
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
     bounded_files = max(1, min(max_files, 100))
-    return repo_scanner_use_case.analyze_health_only(
+    report = repo_scanner_use_case.analyze_health_only(
         project_id=project_id,
         db=db,
         settings=settings,
         max_files=bounded_files,
     )
+    try:
+        db.update_project(project_id, ProjectUpdate(last_health_report=report.model_dump(mode="json")))
+    except Exception:
+        pass
+    return report
+
+
+@router.get("/{project_id}/business-logic", response_model=BusinessLogicReport)
+def get_project_business_logic(
+    project_id: str,
+    max_files: int = 60,
+    language: str = "id",
+    db: SupabaseClient = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> BusinessLogicReport:
+    """Extract $0-token structured Markdown business logic (Web/Backend & UiPath .xaml)."""
+    project = db.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    bounded_files = max(1, min(max_files, 100))
+    report = repo_scanner_use_case.extract_business_logic(
+        project_id=project_id,
+        db=db,
+        settings=settings,
+        max_files=bounded_files,
+        language=language,
+    )
+    try:
+        db.update_project(project_id, ProjectUpdate(last_business_logic=report.model_dump(mode="json")))
+    except Exception:
+        pass
+    return report
+
+
+class LocalBusinessLogicRequest(BaseModel):
+    files: dict[str, str]
+    repo_name: Optional[str] = None
+    language: str = "id"
+
+
+@router.post("/{project_id}/business-logic/local", response_model=BusinessLogicReport)
+def extract_local_business_logic(
+    project_id: str,
+    payload: LocalBusinessLogicRequest,
+    db: SupabaseClient = Depends(get_db),
+) -> BusinessLogicReport:
+    """Extract $0-token structured Markdown business logic from local uploaded files."""
+    project = db.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    filtered: dict[str, str] = {}
+    for path, content in payload.files.items():
+        if len(filtered) >= 100:
+            break
+        if isinstance(content, str) and BusinessLogicExtractor.is_extractable_path(path):
+            filtered[path] = content
+
+    report = BusinessLogicExtractor.extract(
+        repo_full_name=payload.repo_name or project.name,
+        file_contents=filtered,
+        language=payload.language,
+        source="local",
+    )
+    try:
+        db.update_project(project_id, ProjectUpdate(last_business_logic=report.model_dump(mode="json")))
+    except Exception:
+        pass
+    return report
 
 
 @router.post("/{project_id}/scan", response_model=ScanResult)

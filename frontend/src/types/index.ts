@@ -161,6 +161,8 @@ export interface Project {
   tokens_used_today: number;
   max_proposed_tasks: number;
   autonomy_level?: ProjectAutonomyLevel;
+  last_health_report?: CodeHealthReport | null;
+  last_business_logic?: BusinessLogicReport | null;
   is_active: boolean;
   created_at: string;
   updated_at: string;
@@ -192,6 +194,43 @@ export interface CodeHealthReport {
   total_loc: number;
   issue_counts: Record<string, number>;
   issues: StaticSignal[];
+}
+
+export interface FlowNode {
+  id: string;
+  label: string;
+  subtitle: string;
+  cluster_id?: string;
+  category: "entry" | "logic" | "state" | "workflow" | "infra";
+  items: string[];
+}
+
+export interface FlowCluster {
+  id: string;
+  label: string;
+  category: "entry" | "logic" | "state" | "workflow" | "infra";
+  node_ids: string[];
+}
+
+export interface FlowEdge {
+  source: string;
+  target: string;
+  label: string;
+}
+
+export interface BusinessLogicReport {
+  project_type: "web_backend" | "uipath_rpa" | "mixed";
+  source?: "github" | "local";
+  files_analyzed: number;
+  endpoints_count: number;
+  rules_count: number;
+  workflows_count: number;
+  tokens_used: number;
+  markdown: string;
+  flow_clusters?: FlowCluster[];
+  flow_nodes?: FlowNode[];
+  flow_edges?: FlowEdge[];
+  warnings: string[];
 }
 
 export interface ScanResult {

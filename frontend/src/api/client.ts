@@ -19,6 +19,7 @@ import type {
   ProjectCreateInput,
   ScanResult,
   CodeHealthReport,
+  BusinessLogicReport,
   AgentStateRecord,
 } from "../types";
 
@@ -141,6 +142,30 @@ export const api = {
   ): Promise<CodeHealthReport> => {
     const response = await apiClient.get<CodeHealthReport>(
       `/projects/${projectId}/health?max_files=${maxFiles}`,
+    );
+    return response.data;
+  },
+
+  extractBusinessLogic: async (
+    projectId: string,
+    language: string = "id",
+    maxFiles: number = 60,
+  ): Promise<BusinessLogicReport> => {
+    const response = await apiClient.get<BusinessLogicReport>(
+      `/projects/${projectId}/business-logic?language=${encodeURIComponent(language)}&max_files=${maxFiles}`,
+    );
+    return response.data;
+  },
+
+  extractLocalBusinessLogic: async (
+    projectId: string,
+    files: Record<string, string>,
+    repoName?: string,
+    language: string = "id",
+  ): Promise<BusinessLogicReport> => {
+    const response = await apiClient.post<BusinessLogicReport>(
+      `/projects/${projectId}/business-logic/local`,
+      { files, repo_name: repoName, language },
     );
     return response.data;
   },

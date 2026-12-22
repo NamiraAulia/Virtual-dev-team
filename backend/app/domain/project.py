@@ -9,7 +9,7 @@ incremental scan checkpoints, and per-project Office 2D agent states.
 
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Optional
+from typing import Any, Optional
 
 # pyrefly: ignore [missing-import]
 from pydantic import BaseModel, Field, field_validator
@@ -77,6 +77,8 @@ class ProjectUpdate(BaseModel):
     max_proposed_tasks: Optional[int] = Field(default=None, ge=1, le=100)
     discord_webhook_url: Optional[str] = None
     autonomy_level: Optional[ProjectAutonomyLevel] = None
+    last_health_report: Optional[dict[str, Any]] = None
+    last_business_logic: Optional[dict[str, Any]] = None
     is_active: Optional[bool] = None
 
 
@@ -85,6 +87,8 @@ class ProjectRecord(ProjectCreate):
 
     id: str
     tokens_used_today: int = Field(default=0, ge=0)
+    last_health_report: Optional[dict[str, Any]] = None
+    last_business_logic: Optional[dict[str, Any]] = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 

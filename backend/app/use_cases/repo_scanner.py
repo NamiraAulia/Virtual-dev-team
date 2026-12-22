@@ -24,6 +24,10 @@ from pydantic import BaseModel, Field
 from app.config import Settings
 from app.domain.project import ProjectUpdate
 from app.domain.task import TaskCreate, TaskStatus
+from app.infrastructure.ai.business_logic_extractor import (
+    BusinessLogicExtractor,
+    BusinessLogicReport,
+)
 from app.infrastructure.ai.gemini_engine import GeminiEngine
 from app.infrastructure.ai.repo_scanner import (
     CodeHealthReport,
@@ -241,6 +245,32 @@ class RepoScannerUseCase:
             message=triage.summary or f"Proposed {len(proposed_ids)} task(s) for human review.",
         )
 
+    def _fetch_repo_files(
+        self,
+        gh_adapter: GitHubAdapter,
+        default_branch: str,
+        max_files: int,
+        path_filter,
+    ) -> dict[str, str]:
+        """Fetch scannable/extractable repository file contents from GitHub."""
+        head_sha = gh_adapter.get_head_commit_sha(default_branch)
+        candidate_paths = gh_adapter.get_changed_files_since(
+            base_sha=None,
+            head_sha=head_sha,
+            max_cold_start_files=max_files,
+        )
+        selected_paths = [p for p in candidate_paths if path_filter(p)][:max_files]
+
+        file_contents: dict[str, str] = {}
+        for path in selected_paths:
+            raw = gh_adapter.read_file(path)
+            if isinstance(raw, dict):
+                if "error" not in raw and isinstance(raw.get("content"), str):
+                    file_contents[path] = raw["content"]
+            elif isinstance(raw, str) and not raw.startswith("Error:"):
+                file_contents[path] = raw
+        return file_contents
+
     def analyze_health_only(
         self,
         project_id: str,
@@ -258,26 +288,43 @@ class RepoScannerUseCase:
             token=settings.github_personal_access_token,
             repo_full_name=project.repo_full_name,
         )
-        head_sha = gh_adapter.get_head_commit_sha(project.default_branch)
-        candidate_paths = gh_adapter.get_changed_files_since(
-            base_sha=None,
-            head_sha=head_sha,
-            max_cold_start_files=max_files,
+        file_contents = self._fetch_repo_files(
+            gh_adapter=gh_adapter,
+            default_branch=project.default_branch,
+            max_files=max_files,
+            path_filter=StaticPreFilter.is_scannable_path,
         )
-        scannable_paths = [
-            p for p in candidate_paths if StaticPreFilter.is_scannable_path(p)
-        ][:max_files]
-
-        file_contents: dict[str, str] = {}
-        for path in scannable_paths:
-            raw = gh_adapter.read_file(path)
-            if isinstance(raw, dict):
-                if "error" not in raw and isinstance(raw.get("content"), str):
-                    file_contents[path] = raw["content"]
-            elif isinstance(raw, str) and not raw.startswith("Error:"):
-                file_contents[path] = raw
-
         return StaticPreFilter.compute_health_report(file_contents)
+
+    def extract_business_logic(
+        self,
+        project_id: str,
+        db: SupabaseClient,
+        settings: Settings,
+        gh: Optional[GitHubAdapter] = None,
+        max_files: int = 60,
+        language: str = "id",
+    ) -> BusinessLogicReport:
+        """Extract $0-token structured Markdown business logic for Web/Backend or UiPath repos."""
+        project = db.get_project(project_id)
+        if not project:
+            return BusinessLogicReport()
+
+        gh_adapter = gh or GitHubAdapter(
+            token=settings.github_personal_access_token,
+            repo_full_name=project.repo_full_name,
+        )
+        file_contents = self._fetch_repo_files(
+            gh_adapter=gh_adapter,
+            default_branch=project.default_branch,
+            max_files=max_files,
+            path_filter=BusinessLogicExtractor.is_extractable_path,
+        )
+        return BusinessLogicExtractor.extract(
+            repo_full_name=project.repo_full_name,
+            file_contents=file_contents,
+            language=language,
+        )
 
     async def _run_single_pass_triage(
         self,
