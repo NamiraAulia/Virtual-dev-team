@@ -39,6 +39,9 @@ class _FakeGitHubAdapter:
     def read_file(self, path: str) -> dict[str, str]:
         return {"content": self._files[path]}
 
+    def read_full_file(self, path: str) -> dict[str, str]:
+        return {"content": self._files[path]}
+
 
 class TestBusinessLogicExtractor(unittest.TestCase):
     def test_extracts_web_backend_logic_and_sanitizes_secrets(self) -> None:

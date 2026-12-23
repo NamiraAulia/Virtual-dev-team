@@ -16,6 +16,7 @@ class TestAuthSecurity(unittest.IsolatedAsyncioTestCase):
             supabase_url="http://mock",
             supabase_service_role_key="mock",
             api_auth_token=None,
+            owner_emails=None,
         )
         self.assertTrue(verify_api_key(x_api_key=None, authorization=None, settings=settings))
 

@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     analysis_type TEXT NOT NULL DEFAULT 'bug_rca',
     business_context TEXT,
     status TEXT NOT NULL DEFAULT 'pending'
-        CHECK (status IN ('proposed', 'pending', 'exploring', 'plan_ready', 'patch_ready', 'approved', 'pr_created', 'merged_deploying', 'healed_verified', 'auto_rolled_back', 'rejected')),
+        CHECK (status IN ('proposed', 'pending', 'exploring', 'plan_ready', 'analysis_completed', 'patch_ready', 'needs_review', 'approved', 'pr_created', 'merged_deploying', 'healed_verified', 'auto_rolled_back', 'rejected')),
     pr_number INTEGER,
     pr_url TEXT,
     summary TEXT,
@@ -43,6 +43,11 @@ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS pr_url TEXT;
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS summary TEXT;
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS confidence_score DOUBLE PRECISION;
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS verification_breakdown JSONB;
+
+-- Ensure existing databases allow 'needs_review' and 'failed' statuses
+ALTER TABLE tasks DROP CONSTRAINT IF EXISTS tasks_status_check;
+ALTER TABLE tasks ADD CONSTRAINT tasks_status_check
+    CHECK (status IN ('proposed', 'pending', 'exploring', 'plan_ready', 'analysis_completed', 'patch_ready', 'needs_review', 'failed', 'approved', 'pr_created', 'merged_deploying', 'healed_verified', 'auto_rolled_back', 'rejected'));
 
 -- Index for listing tasks by status
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks (status);

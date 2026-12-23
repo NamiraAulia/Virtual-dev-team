@@ -80,6 +80,7 @@ class TestFreePIOpenAICompatible(unittest.IsolatedAsyncioTestCase):
 
         mock_gh = MagicMock()
         mock_gh.repo_full_name = "owner/repo"
+        mock_gh.read_full_file = lambda p, _m=mock_gh: _m.read_file(p)
         mock_gh.read_file.return_value = "const msg = 'hi';\n"
 
         captured: dict[str, str] = {}

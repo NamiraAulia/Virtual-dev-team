@@ -26,6 +26,7 @@ from app.domain.task_log import TaskLogEntry
 from app.infrastructure.ai.engine_common import (
     execute_github_tool,
     extract_patch_set_from_text,
+    format_missing_planned_files_notice,
     verify_patch_set_locally,
 )
 from app.infrastructure.database.supabase_client import SupabaseClient
@@ -55,7 +56,7 @@ async def call_openai_compatible_chat(
     system_instruction: str,
     user_prompt: str,
     temperature: float = 0.0,
-    timeout: float = 90.0,
+    timeout: float = 60.0,
     max_tokens: int = 8192,
     json_mode: bool = False,
     usage_out: Optional[dict[str, int]] = None,
@@ -280,7 +281,7 @@ class OpenRouterEngine:
         else:
             payload["response_format"] = {"type": "json_object"}
 
-        async with httpx.AsyncClient(timeout=90.0) as client:
+        async with httpx.AsyncClient(timeout=60.0) as client:
             resp = await client.post(self.api_url, headers=headers, json=payload)
             if resp.status_code == 400 and "response_format" in payload:
                 payload.pop("response_format", None)
@@ -332,6 +333,7 @@ class OpenRouterEngine:
         language: str = "en",
         plan_context: str | None = None,
         plan_affected_files: list[str] | None = None,
+        max_tool_rounds: int | None = None,
     ) -> PatchSet:
         logger.info(
             "Starting OpenRouter exploration for task id=%s (model=%s, language=%s)",
@@ -360,6 +362,7 @@ class OpenRouterEngine:
         if plan_affected_files:
             prefetch_hint += "\n" + "\n".join(plan_affected_files)
         prefetched = self._github.prefetch_relevant_files(prefetch_hint) or {}
+        missing_planned: list[str] = []
         if plan_affected_files:
             missing_paths = [
                 p.strip().lstrip("./")
@@ -369,7 +372,12 @@ class OpenRouterEngine:
             if missing_paths:
                 def _read_planned_file(path: str) -> tuple[str, str | None]:
                     try:
-                        res = self._github.read_file(file_path=path)
+                        full_reader = getattr(self._github, "read_full_file", None)
+                        res = (
+                            full_reader(path)
+                            if callable(full_reader)
+                            else self._github.read_file(file_path=path)
+                        )
                         if isinstance(res, dict) and "content" in res and not res.get("error"):
                             return path, res["content"]
                     except Exception:
@@ -382,10 +390,14 @@ class OpenRouterEngine:
                 for p_path, p_content in planned_results:
                     if p_content is not None:
                         prefetched[p_path] = p_content
+                    else:
+                        missing_planned.append(p_path)
 
         context_blocks: list[str] = []
         if plan_context:
             context_blocks.append(f"--- [Approved Architectural Plan Specification] ---\n{plan_context}\n--- [End of Approved Plan] ---")
+        if missing_planned:
+            context_blocks.append(format_missing_planned_files_notice(missing_planned))
 
         proj_ctx = self._github.read_project_context()
         if proj_ctx:
@@ -453,24 +465,33 @@ class OpenRouterEngine:
             {"role": "user", "content": user_prompt},
         ]
 
-        tools = self._get_tools_schema()
+        cleaned_planned = [p.strip().lstrip("./") for p in (plan_affected_files or []) if p and p.strip()]
+        missing_planned_set = set(missing_planned)
+        existing_planned = [p for p in cleaned_planned if p not in missing_planned_set]
+        all_planned_prefetched = bool(existing_planned) and all(p in prefetched for p in existing_planned)
+        use_single_turn = max_tool_rounds == 1 or all_planned_prefetched
+        tools = None if use_single_turn else self._get_tools_schema()
         step_counter = 1 if prefetched else 0
         round_counter = 0
 
-        while round_counter < self.MAX_TOOL_ROUNDS:
+        effective_max_rounds = 1 if use_single_turn else (
+            max(1, max_tool_rounds) if max_tool_rounds is not None else self.MAX_TOOL_ROUNDS
+        )
+
+        while round_counter < effective_max_rounds:
             round_counter += 1
-            logger.info("OpenRouter task id=%s | Round %d/%d calling model %s", task.id, round_counter, self.MAX_TOOL_ROUNDS, self.model_name)
+            logger.info("OpenRouter task id=%s | Round %d/%d calling model %s", task.id, round_counter, effective_max_rounds, self.model_name)
 
             round_msg = (
-                f"Model AI sedang menganalisis kode (Putaran {round_counter}/{self.MAX_TOOL_ROUNDS})..."
+                f"Model AI sedang menganalisis kode (Putaran {round_counter}/{effective_max_rounds})..."
                 if language == "id"
-                else f"AI model analyzing codebase (Round {round_counter}/{self.MAX_TOOL_ROUNDS})..."
+                else f"AI model analyzing codebase (Round {round_counter}/{effective_max_rounds})..."
             )
             round_log = TaskLogEntry(
                 task_id=task.id,
                 step_number=step_counter + 1,
                 tool_name="llm_round",
-                tool_input={"round": f"{round_counter}/{self.MAX_TOOL_ROUNDS}", "model": self.model_name},
+                tool_input={"round": f"{round_counter}/{effective_max_rounds}", "model": self.model_name},
                 tool_output=round_msg,
                 created_at=datetime.now(timezone.utc),
             )

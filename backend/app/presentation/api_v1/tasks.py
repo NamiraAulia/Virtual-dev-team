@@ -96,7 +96,13 @@ def get_github(
 ) -> GitHubAdapter:
     """Provide a GitHubAdapter instance for a specific repo."""
     repo = repo_full_name or settings.target_repo
-    return GitHubAdapter(token=settings.github_personal_access_token, repo_full_name=repo)
+    raw_workspace_dir = getattr(settings, "sandbox_workspace_dir", None)
+    workspace_dir = raw_workspace_dir if isinstance(raw_workspace_dir, str) else None
+    return GitHubAdapter(
+        token=settings.github_personal_access_token,
+        repo_full_name=repo,
+        local_workspace_dir=workspace_dir,
+    )
 
 
 # pyrefly: ignore [missing-import]
@@ -124,8 +130,55 @@ class DecideRequest(BaseModel):
     selected_option: Optional[str] = None  # "A", "B", "C"
     notes: Optional[str] = None
     auto_generate_patch: bool = False
+    async_patch: bool = False
     language: str = "id"
     model: Optional[str] = None
+
+
+_background_patch_tasks: set[asyncio.Task[Any]] = set()
+
+
+async def _run_async_patch_generation(
+    task_id: str,
+    db: SupabaseClient,
+    settings: Settings,
+    language: str,
+    model_name: str | None,
+) -> None:
+    """Run PatchGeneratorUseCase in the background and publish failure events if needed."""
+    try:
+        await patch_generator_use_case.execute(
+            task_id=task_id,
+            db=db,
+            settings=settings,
+            language=language,
+            model_name=model_name,
+        )
+    except Exception as exc:
+        logger.error("API: Background patch generation failed for task id=%s: %s", task_id, exc, exc_info=True)
+        try:
+            existing_patches = [p for p in db.get_patches_by_task(task_id) if p.status != "rejected"]
+            plan = db.get_plan(task_id)
+            fallback_status = (
+                TaskStatus.NEEDS_REVIEW
+                if existing_patches
+                else (TaskStatus.PLAN_READY if plan else TaskStatus.PENDING)
+            )
+            db.update_task_status(task_id, fallback_status)
+            db.append_log(
+                TaskLogEntry(
+                    task_id=task_id,
+                    step_number=98,
+                    tool_name="patch_generation_failed",
+                    tool_input={"error_type": type(exc).__name__},
+                    tool_output=str(exc),
+                    created_at=datetime.now(timezone.utc),
+                )
+            )
+            await task_event_bus.publish(task_id, "status_changed", {"status": fallback_status.value})
+        except Exception as inner_exc:
+            logger.error("API: Failed to persist background failure state for task id=%s: %s", task_id, inner_exc)
+        await task_event_bus.publish(task_id, "exploration_failed", {"error": str(exc)})
 
 
 class PlanExportResponse(BaseModel):
@@ -178,6 +231,7 @@ async def generate_task_plan(
     if not task:
         raise HTTPException(status_code=404, detail=f"Task '{task_id}' not found")
 
+    db.update_task_status(task_id, task.status, clear_patch_fields=True)
     _, plan = await plan_generator_use_case.execute(
         task_id=task_id,
         db=db,
@@ -250,19 +304,48 @@ async def decide_task_plan(
         logger.info("API: Task id=%s APPROVED with Option %s by %s.", task_id, body.selected_option.upper(), principal.subject)
 
         if body.auto_generate_patch:
+            if body.async_patch:
+                logger.info(
+                    "API: Scheduling async PatchGeneratorUseCase for approved Option %s on task id=%s",
+                    body.selected_option.upper(),
+                    task_id,
+                )
+                bg_task = asyncio.create_task(
+                    _run_async_patch_generation(
+                        task_id=task_id,
+                        db=db,
+                        settings=settings,
+                        language=body.language,
+                        model_name=body.model,
+                    )
+                )
+                _background_patch_tasks.add(bg_task)
+                bg_task.add_done_callback(_background_patch_tasks.discard)
+                return updated_task or task
+
             logger.info(
                 "API: Auto-triggering PatchGeneratorUseCase for approved Option %s on task id=%s",
                 body.selected_option.upper(),
                 task_id,
             )
-            synthesized_task, _ = await patch_generator_use_case.execute(
-                task_id=task_id,
-                db=db,
-                settings=settings,
-                language=body.language,
-                model_name=body.model,
-            )
-            return synthesized_task
+            try:
+                synthesized_task, _ = await patch_generator_use_case.execute(
+                    task_id=task_id,
+                    db=db,
+                    settings=settings,
+                    language=body.language,
+                    model_name=body.model,
+                )
+                return synthesized_task
+            except TaskNotFoundError as e:
+                raise HTTPException(status_code=404, detail=str(e))
+            except InvalidTaskStatusError as e:
+                raise HTTPException(status_code=400, detail=str(e))
+            except ExplorationExecutionError as e:
+                raise HTTPException(status_code=500, detail=str(e))
+            except Exception as e:
+                logger.error("API: Unexpected error in decide_task_plan for task id=%s: %s", task_id, e, exc_info=True)
+                raise HTTPException(status_code=500, detail=f"Unexpected error: {str(e)}")
 
         return updated_task or task
 
@@ -299,7 +382,7 @@ async def decide_task_plan(
         return revised_task
 
     elif decision == "reject":
-        updated_task = db.update_task_status(task_id, TaskStatus.REJECTED)
+        updated_task = db.update_task_status(task_id, TaskStatus.REJECTED, clear_patch_fields=True)
         logger.info("API: Task id=%s REJECTED by Owner.", task_id)
         return updated_task or task
 
@@ -502,7 +585,7 @@ def approve_proposed_task(
             status_code=400,
             detail=f"Task must be in 'proposed' status to approve (current: '{task.status.value}').",
         )
-    updated = db.update_task_status(task_id, TaskStatus.PENDING)
+    updated = db.update_task_status(task_id, TaskStatus.PENDING, clear_patch_fields=True)
     if not updated:
         raise HTTPException(status_code=500, detail="Failed to update task status")
     return updated
@@ -620,6 +703,7 @@ async def run_task(
     task_id: str,
     language: str = "en",
     model: Optional[str] = None,
+    async_patch: bool = False,
     db: SupabaseClient = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> TaskRecord:
@@ -635,6 +719,51 @@ async def run_task(
             raise TaskNotFoundError(f"Task '{task_id}' not found")
 
         if task.status == TaskStatus.PENDING:
+            if async_patch:
+                async def _run_pending_pipeline() -> None:
+                    try:
+                        updated_t, plan = await plan_generator_use_case.execute(
+                            task_id=task_id,
+                            db=db,
+                            settings=settings,
+                            language=language,
+                            model_name=model,
+                        )
+                        await autonomous_decision_service.maybe_auto_decide(
+                            task=updated_t,
+                            plan=plan,
+                            db=db,
+                            settings=settings,
+                            language=language,
+                            model_name=model,
+                        )
+                    except Exception as exc:
+                        logger.error("API: Background /run (pending) failed for task id=%s: %s", task_id, exc, exc_info=True)
+                        try:
+                            plan = db.get_plan(task_id)
+                            fallback_status = TaskStatus.PLAN_READY if plan else TaskStatus.PENDING
+                            db.update_task_status(task_id, fallback_status)
+                            db.append_log(
+                                TaskLogEntry(
+                                    task_id=task_id,
+                                    step_number=98,
+                                    tool_name="pipeline_failed",
+                                    tool_input={"error_type": type(exc).__name__},
+                                    tool_output=str(exc),
+                                    created_at=datetime.now(timezone.utc),
+                                )
+                            )
+                            await task_event_bus.publish(task_id, "status_changed", {"status": fallback_status.value})
+                        except Exception as inner_exc:
+                            logger.error("API: Failed to revert pending pipeline state for task id=%s: %s", task_id, inner_exc)
+                        await task_event_bus.publish(task_id, "exploration_failed", {"error": str(exc)})
+
+                exploring_task = db.update_task_status(task_id, TaskStatus.EXPLORING) or task
+                bg_task = asyncio.create_task(_run_pending_pipeline())
+                _background_patch_tasks.add(bg_task)
+                bg_task.add_done_callback(_background_patch_tasks.discard)
+                return exploring_task
+
             updated_task, plan = await plan_generator_use_case.execute(
                 task_id=task_id,
                 db=db,
@@ -656,6 +785,20 @@ async def run_task(
             raise InvalidTaskStatusError(
                 "Plan is ready. Please approve an option (A/B/C) via /decide before running Coder & QA."
             )
+
+        if async_patch:
+            bg_task = asyncio.create_task(
+                _run_async_patch_generation(
+                    task_id=task_id,
+                    db=db,
+                    settings=settings,
+                    language=language,
+                    model_name=model,
+                )
+            )
+            _background_patch_tasks.add(bg_task)
+            bg_task.add_done_callback(_background_patch_tasks.discard)
+            return task
 
         updated_task, _ = await patch_generator_use_case.execute(
             task_id=task_id,
@@ -679,17 +822,46 @@ async def run_task(
 @router.post("/{task_id}/reset", response_model=TaskRecord)
 async def reset_task(
     task_id: str,
+    preserve_plan: bool = True,
     db: SupabaseClient = Depends(get_db),
     _authorized: bool = Depends(verify_api_key),
 ) -> TaskRecord:
-    """Reset a task back to pending status (useful for stuck or failed tasks)."""
+    """Reset a stuck or failed task, preserving existing StandardPlan ('plan_ready') by default."""
     task = db.get_task(task_id)
     if not task:
         raise HTTPException(status_code=404, detail=f"Task '{task_id}' not found")
-    updated = db.update_task_status(task_id, TaskStatus.PENDING)
-    await task_event_bus.publish(task_id, "status_changed", {"status": "pending"})
-    logger.info("API: Task id=%s reset back to 'pending'", task_id)
+    existing_plan = db.get_plan(task_id) if preserve_plan else None
+    target_status = TaskStatus.PLAN_READY if existing_plan is not None else TaskStatus.PENDING
+    updated = db.update_task_status(task_id, target_status, clear_patch_fields=True)
+    await task_event_bus.publish(task_id, "status_changed", {"status": target_status.value})
+    logger.info("API: Task id=%s reset to '%s' (preserve_plan=%s)", task_id, target_status.value, preserve_plan)
     return updated or task
+
+
+@router.post("/{task_id}/verify", response_model=TaskRecord)
+async def verify_task_patches(
+    task_id: str,
+    language: str = "en",
+    db: SupabaseClient = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    _authorized: bool = Depends(verify_api_key),
+) -> TaskRecord:
+    """Re-run AST, targeted sandbox tests, and QA gates on existing patches without calling an LLM."""
+    try:
+        updated_task, _ = await patch_generator_use_case.reverify_existing_patches(
+            task_id=task_id,
+            db=db,
+            settings=settings,
+            language=language,
+        )
+        return updated_task
+    except TaskNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except InvalidTaskStatusError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error("API: Re-verification failed for task id=%s: %s", task_id, e, exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Unexpected error: {str(e)}")
 
 
 @router.delete("/{task_id}")
@@ -723,9 +895,9 @@ def export_task_patch(
     if not task:
         raise HTTPException(status_code=404, detail=f"Task '{task_id}' not found")
 
-    patches = db.get_patches_by_task(task_id)
+    patches = [p for p in db.get_patches_by_task(task_id) if getattr(p, "status", "pending") != "rejected"]
     if not patches:
-        raise HTTPException(status_code=400, detail="No patches available to export for this task")
+        raise HTTPException(status_code=400, detail="No active patches available to export for this task")
 
     github = GitHubAdapter(
         token=settings.github_personal_access_token,
@@ -762,9 +934,52 @@ async def approve_task(
     if not task:
         raise HTTPException(status_code=404, detail=f"Task '{task_id}' not found")
 
-    patches = db.get_patches_by_task(task_id)
+    # Gate PR creation on QA verdict and non-fallback status so placeholder or
+    # QA-rejected patches can never be pushed to GitHub.
+    if task.status != TaskStatus.PATCH_READY:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Cannot create Draft PR while task status is '{task.status.value}'. "
+                "Task must pass verification gates and reach 'patch_ready' first."
+            ),
+        )
+
+    if (task.summary or "").lstrip().startswith("[Fallback Mode"):
+        raise HTTPException(
+            status_code=400,
+            detail="Cannot create Draft PR from a fallback placeholder patch. Please reset or re-run the task.",
+        )
+
+    vb = task.verification_breakdown if isinstance(task.verification_breakdown, dict) else {}
+    qa_info = vb.get("qa_review") if isinstance(vb, dict) else None
+    if isinstance(qa_info, dict):
+        qa_verdict = str(qa_info.get("verdict") or "").lower()
+        qa_passed = qa_info.get("passed", True)
+        if qa_verdict == "changes_requested" or qa_passed is False:
+            findings_list = qa_info.get("findings") or []
+            reason_hint = f" Findings: {'; '.join(str(x) for x in findings_list[:2])}" if findings_list else ""
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Cannot create Draft PR: QA Gatekeeper verdict is '{qa_verdict or 'failed'}'."
+                    f"{reason_hint}"
+                ),
+            )
+
+    all_patches = db.get_patches_by_task(task_id)
+    patches = [p for p in all_patches if getattr(p, "status", "pending") != "rejected"]
     if not patches:
-        raise HTTPException(status_code=400, detail="No synthesized patches found for this task.")
+        raise HTTPException(status_code=400, detail="No active synthesized patches found for this task.")
+
+    for p in patches:
+        for ln in (p.replace_block or "").splitlines():
+            stripped = ln.strip()
+            if (stripped.startswith("# Applied ") or stripped.startswith("// Applied ")) and " for: " in stripped:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Cannot create Draft PR from a synthetic placeholder comment patch.",
+                )
 
     base_branch = "main"
     if task.project_id:
@@ -862,7 +1077,7 @@ def reject_task(
     for p in patches:
         db.update_patch_status(p.id, "rejected")
 
-    updated_task = db.update_task_status(task_id, TaskStatus.REJECTED)
+    updated_task = db.update_task_status(task_id, TaskStatus.REJECTED, clear_patch_fields=True)
     reason_text = body.reason if body and body.reason else "No reason provided"
     db.append_log(
         TaskLogEntry(

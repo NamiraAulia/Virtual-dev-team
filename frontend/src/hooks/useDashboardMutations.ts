@@ -252,6 +252,17 @@ export function useDashboardMutations({
     },
   });
 
+  const verifyPatchesMutation = useMutation({
+    mutationFn: ({ taskId, language: lang }: { taskId: string; language?: string }) =>
+      api.verifyTaskPatches(taskId, lang),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["tasks", selectedProjectId] });
+      qc.invalidateQueries({ queryKey: ["task", effectiveTaskId] });
+      qc.invalidateQueries({ queryKey: ["patches", effectiveTaskId] });
+      qc.invalidateQueries({ queryKey: ["logs", effectiveTaskId] });
+    },
+  });
+
   return {
     createMutation,
     runMutation,
@@ -259,6 +270,7 @@ export function useDashboardMutations({
     deleteMutation,
     approveMutation,
     rejectMutation,
+    verifyPatchesMutation,
     generatePlanMutation,
     decidePlanMutation,
     scanProjectMutation,

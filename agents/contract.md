@@ -4,7 +4,7 @@ Kontrak antarmuka yang tidak boleh dilanggar tanpa sinkronisasi backend, fronten
 
 ## 1. Task State Machine
 Status valid `Task`:
-`proposed` -> `pending` -> `exploring` -> `plan_ready` -> (`analysis_completed` | `approved` | `revised` | `rejected`) -> `patch_ready` -> `pr_created` -> (`merged_deploying` -> (`healed_verified` | `auto_rolled_back`)) / `completed` (atau `failed`).
+`proposed` -> `pending` -> `exploring` -> `plan_ready` -> (`analysis_completed` | `approved` | `revised` | `rejected`) -> (`patch_ready` | `needs_review`) -> `pr_created` -> (`merged_deploying` -> (`healed_verified` | `auto_rolled_back`)) / `completed` (atau `failed`).
 - **Execution Mode (`execution_mode`):** `analysis_only` | `plan_then_patch` (default) | `autonomous`. Task ber-mode `analysis_only` diblokir keras oleh `AutonomousDecisionService` & `PatchGeneratorUseCase` agar tidak pernah memicu patch/PR, dan ditutup bersih ke `analysis_completed` via `decision="complete_analysis"`.
 - **Analysis Focus (`analysis_type`):** `bug_rca` | `feature_analysis` | `gap_analysis` | `codebase_onboarding`, didukung field opsional `business_context`.
 - Aturan transisi: `patch_generator.py` memproses task pada status `pending`, `plan_ready`, atau `approved`, dan menyuntikkan spesifikasi Opsi (`A`/`B`/`C`) yang disetujui dari `StandardPlan`.
@@ -59,7 +59,9 @@ Setiap rencana solusi yang dihasilkan `plan_generator.py` wajib memuat:
   - **Loop Detector:** menolak otonomi jika `patch_fingerprint` identik sudah pernah dicoba atau siklus self-healing >= `AUTONOMOUS_MAX_LOOP_CYCLES` (default `3`).
   - **Eksekusi Draft PR Otonom:** jika `AUTONOMOUS_MODE=true`, `policy_decision="auto_approve"`, dan seluruh safety guard lolos (`allowed=true`), `PatchGeneratorUseCase` otomatis membuat branch `ai-auto/<task_id[:8]>`, membuka **Draft PR**, memperbarui status ke `pr_created`, dan mencatat `autonomous_pr_created`.
 - Skor keyakinan deterministik (`confidence_score` & `verification_breakdown`) disimpan ke `TaskRecord` dan ditampilkan dinamis di `RCAPanel`.
-- Sebelum transisi ke `patch_ready`, `qa_reviewer.py` menjalankan QA Reviewer Gatekeeper (kesesuaian cakupan `StandardPlan`, pemindaian secret/keamanan, kebersihan diff, dan ko-generasi saran unit test) lalu menyertakan `qa_review` ke `verification_breakdown` serta audit log `qa_reviewer_gatekeeper`.
+- Sebelum transisi ke `patch_ready`, `qa_reviewer.py` menjalankan QA Reviewer Gatekeeper (kesesuaian cakupan `StandardPlan`, pemindaian secret/keamanan, kebersihan diff, rescan isu statis, dan ko-generasi saran unit test) lalu menyertakan `qa_review` ke `verification_breakdown` serta audit log `qa_reviewer_gatekeeper`. Jika gerbang gagal setelah maks 2x repair, status task menjadi `needs_review` (bukan `patch_ready`).
+- **PR Creation Lock (`POST /api/v1/tasks/{id}/approve`):** endpoint pembuatan Draft PR menolak (`HTTP 400`) jika status task bukan `patch_ready` (mis. `needs_review`), jika `qa_review.verdict == "changes_requested"` / `passed == false`, atau jika patch merupakan placeholder/fallback.
+- **Pre-Run Static Issue Revalidation (`task_revalidator.py`):** sebelum memanggil LLM pada `plan_generator.py` maupun `patch_generator.py`, task yang berasal dari scanner / Code Health dicek ulang ($0 token) pada isi file utuh (`read_full_file()`); bila isu sudah tidak ada (stale / false-positive), task otomatis ditutup ke `rejected` dengan ringkasan penjelasan.
 
 ## 5. Auth Contract
 - Seluruh endpoint `/api/v1/tasks`, `/api/v1/projects`, `/api/v1/kpi`, `/api/v1/safety`, dan `/api/v1/digest/morning` diproteksi `verify_api_key` (sedangkan `/api/v1/digest/morning/cron` & `/dispatch` memakai `verify_cron_or_api_key`). Endpoint publik hanya `/health`, `/api/v1/health`, `/api/v1/auth/config`, serta webhook eksternal terverifikasi kriptografis (`/api/v1/webhooks/sentry`, `/api/v1/webhooks/github`, `/api/v1/webhooks/discord`).

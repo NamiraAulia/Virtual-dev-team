@@ -614,10 +614,19 @@ class SupabaseClient:
         summary: Optional[str] = None,
         confidence_score: Optional[float] = None,
         verification_breakdown: Optional[dict[str, Any]] = None,
+        clear_patch_fields: bool = False,
     ) -> TaskRecord | None:
         """Update a task's status and optional PR/verification details, returning the updated record."""
         now = datetime.now(timezone.utc).isoformat()
         update_dict: dict[str, Any] = {"status": status.value, "updated_at": now}
+        if clear_patch_fields:
+            update_dict.update({
+                "pr_number": None,
+                "pr_url": None,
+                "summary": None,
+                "confidence_score": None,
+                "verification_breakdown": None,
+            })
         if pr_number is not None:
             update_dict["pr_number"] = pr_number
         if pr_url is not None:
@@ -646,11 +655,58 @@ class SupabaseClient:
                     SupabaseClient._persist_to_file()
                     return record
             except Exception as e:
+                # Legacy Supabase DBs without the tasks_status_check migration reject 'needs_review'/'failed'.
+                # Retry with a legacy-compatible terminal status so the UI never stays stuck on 'exploring'.
+                legacy_fallback = {
+                    TaskStatus.NEEDS_REVIEW: TaskStatus.PATCH_READY,
+                    TaskStatus.FAILED: TaskStatus.REJECTED,
+                }.get(status)
+                if legacy_fallback is not None:
+                    try:
+                        fallback_dict = dict(update_dict)
+                        fallback_dict["status"] = legacy_fallback.value
+                        result = (
+                            self._client.table("tasks")
+                            .update(fallback_dict)
+                            .eq("id", task_id)
+                            .execute()
+                        )
+                        if result.data and len(result.data) > 0:
+                            logger.warning(
+                                "Supabase rejected status '%s' (%s); persisted legacy status '%s' instead. "
+                                "Run backend/supabase_schema.sql migration to enable '%s'.",
+                                status.value,
+                                e,
+                                legacy_fallback.value,
+                                status.value,
+                            )
+                            row_data = dict(cast(dict[str, Any], result.data[0]))
+                            row_data["status"] = status.value
+                            if summary is not None:
+                                row_data["summary"] = summary
+                            if confidence_score is not None:
+                                row_data["confidence_score"] = confidence_score
+                            if verification_breakdown is not None:
+                                row_data["verification_breakdown"] = verification_breakdown
+                            record = TaskRecord(**row_data)
+                            self._mem_tasks[task_id] = record
+                            SupabaseClient._persist_to_file()
+                            return record
+                    except Exception as retry_err:
+                        logger.warning("Supabase legacy status retry also failed: %s", retry_err)
                 logger.warning("Supabase update_task_status failed, falling back to memory: %s", e)
 
         task = self._mem_tasks.get(task_id)
         if task:
             mem_update: dict[str, Any] = {"status": status, "updated_at": datetime.now(timezone.utc)}
+            if clear_patch_fields:
+                mem_update.update({
+                    "pr_number": None,
+                    "pr_url": None,
+                    "summary": None,
+                    "confidence_score": None,
+                    "verification_breakdown": None,
+                })
             if pr_number is not None:
                 mem_update["pr_number"] = pr_number
             if pr_url is not None:

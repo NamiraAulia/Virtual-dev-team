@@ -215,6 +215,7 @@ class TestProjectAutonomyPolicy(unittest.TestCase):
         fake_gh = MagicMock()
         fake_gh.get_head_commit_sha.return_value = "sha-abc123"
         fake_gh.get_changed_files_since.return_value = ["backend/app/api.py"]
+        fake_gh.read_full_file = lambda p, _m=fake_gh: _m.read_file(p)
         fake_gh.read_file.return_value = "def run(cmd):\n    return eval(cmd)\n"
 
         scanner = RepoScannerUseCase()

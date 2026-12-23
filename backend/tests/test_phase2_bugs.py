@@ -78,6 +78,7 @@ class TestPhase2BugFixes(unittest.IsolatedAsyncioTestCase):
                 github_personal_access_token="ghp_dummy_offline",
                 supabase_url="http://mock",
                 supabase_service_role_key="mock-service-role",
+                sandbox_workspace_dir=None,
             )
             updated, _ = await use_case.execute(created.id, db=db, settings=settings)
             self.assertEqual(updated.status, TaskStatus.PATCH_READY)
@@ -106,13 +107,13 @@ class TestPhase2BugFixes(unittest.IsolatedAsyncioTestCase):
                 engine_factory=lambda **kw: mock_engine,
                 github_factory=lambda **kw: MagicMock(),
             )
-            use_case._generate_contextual_patch = MagicMock(side_effect=RuntimeError("fallback boom"))
 
             settings = Settings(
                 google_generative_ai_api_key="mock",
                 github_personal_access_token="ghp_dummy_offline",
                 supabase_url="http://mock",
                 supabase_service_role_key="mock-service-role",
+                sandbox_workspace_dir=None,
             )
             with self.assertRaises(RuntimeError):
                 await use_case.execute(created.id, db=db, settings=settings)
@@ -120,6 +121,8 @@ class TestPhase2BugFixes(unittest.IsolatedAsyncioTestCase):
             reloaded = db.get_task(created.id)
             self.assertIsNotNone(reloaded)
             self.assertEqual(reloaded.status, TaskStatus.PENDING)
+            # No synthetic fallback patch may be stored when the AI fails.
+            self.assertEqual(db.get_patches_by_task(created.id), [])
 
     async def test_task_queue_runs_inline_on_vercel_serverless(self):
         processed = []

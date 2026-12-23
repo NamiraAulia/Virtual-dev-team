@@ -1,12 +1,12 @@
 # Project Status Report
 
-**Tanggal:** 2026-12-17  
-**Posisi Tahap:** Mode 1 (`analysis_only`) & Mode 2 (`pr_only`) Selesai + 2-Way Discord Interactions & Redesign UI/UX Aktif
+**Tanggal:** 2026-12-22  
+**Posisi Tahap:** Mode 1 (`analysis_only`) & Mode 2 (`pr_only`) Selesai + 2-Way Discord Interactions + Hardening Akurasi Scanner & Anti-Fake-Patch Aktif
 
 ## 1. Ringkasan Verifikasi Terbaru
-- **Backend Unit Tests:** `186/186 PASSED` (`Ran 186 tests in 1.484s`) via `SANDBOX_WORKSPACE_DIR="" AUTONOMOUS_MODE=false AUTONOMOUS_AUTO_MERGE=false PYTHONPATH=. python3 -m unittest discover -s tests` (2026-12-17, termasuk `test_project_persistence.py`, `test_discord_interactions.py`, `test_critical_analysis_mode.py`, `test_project_autonomy_policy.py`, `test_sandbox_runner.py`, `test_policy_gate.py`, `test_auth_owner.py`, `test_safety_kill_switch.py`, & `test_freepi_openai_compatible.py`).
+- **Backend Unit Tests:** `208/208 PASSED` (`Ran 208 tests in 1.714s`) via `PYTHONPATH=. python3 -m unittest discover -s tests` (2026-12-22, termasuk `test_pipeline_reliability_guards.py`).
   - Mencakup seluruh suite Fase 0–3, `test_level4_step1.py`, `test_level4_step2.py`, `test_level4_step3_discord.py`, `test_level4_step4_ci_kpi.py`, dan `test_vercel_entrypoint.py` (verifikasi `api/index.py` ASGI app & rute `/api/v1/health`, `/api/v1/kpi/summary`).
-- **Frontend Build:** `PASSED` (`tsc -b && vite build`, 2069 modules transformed, 380ms, 0 warning chunk > 500 kB; main `index` chunk `228.21 kB`).
+- **Frontend Build:** `PASSED` (`tsc -b && vite build`, 285ms, 0 error TypeScript, seluruh chunk < 500 kB).
   - Chunk utama terpisah rapi dengan `react-vendor` (`217.91 kB`), `ui-vendor` (`299.85 kB`), serta lazy chunks (`Office2DFullPage`, `KPIModal`, `MorningDigestModal`, `TaskModal`, `SentryModal`).
   - Catatan: Gunakan Node v22 (`~/.nvm/versions/node/v22.23.2/bin`) karena Rolldown/Vite 8 membutuhkan `node:util.styleText`.
 
@@ -38,6 +38,10 @@
   - Menambahkan pencatatan token Plan Generation untuk Gemini & OpenAI-compatible (FreePI/OpenRouter) ke `StandardPlan` + audit log `token_usage_metrics` (otomatis terhitung di `KPI & Memori` dan tampil sebagai badge token di header `PlanViewer.tsx`), serta merapikan state `analysis_completed` di `ActionControls.tsx` & `RCAPanel.tsx`.
 
 - **2-Way Discord Interactions Aktif:** `POST /api/v1/webhooks/discord` mendukung verifikasi Ed25519, PING handshake, slash commands (`/chat`, `/meeting`, `/approve`, `/revisi`, `/tanya`, `/scan`), dan button interactions (`approve`/`reject`) dengan background followup.
+- **Hardening Akurasi Scanner & Anti-Fake-Patch Selesai:**
+  - Menghapus sintesis patch fallback palsu (`generate_contextual_patch` di `patch_context.py`) sehingga error eksplorasi AI langsung diekspos secara jujur tanpa menyimpan patch placeholder/komentar.
+  - Menambahkan `GitHubAdapter.read_full_file()` agar `repo_scanner.py`, `ast_verifier.py`, `patch_export.py`, `gemini_engine.py`, `openrouter_engine.py`, dan prefetch `plan_generator.py` membaca isi file utuh (tidak lagi terpotong 200 baris yang sebelumnya memicu false-positive `SyntaxError` di baris 200).
+  - Menambahkan fallback pencarian Git tree + konten file pada `GitHubAdapter.search_code()`, revalidasi isu statis $0-token pra-eksekusi (`task_revalidator.py`), serta penguncian tombol & endpoint pembuatan Draft PR (`tasks.py` & `ActionControls.tsx`) bila QA belum `approved` / status `needs_review`.
 
 ## 3. Langkah Berikutnya
 - Jalankan migrasi SQL terbaru ([backend/supabase_schema.sql](file:///Users/it-gaadmin/Downloads/Namira/Case%20study/start/Virtual-dev-team/backend/supabase_schema.sql)) di Supabase SQL Editor agar tabel `projects` & `agent_states` tersedia di DB produksi.

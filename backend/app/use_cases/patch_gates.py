@@ -73,7 +73,8 @@ async def run_sandbox_gate_with_repair(
     max_repairs = max(0, max_sandbox_repairs)
 
     for attempt in range(max_repairs + 1):
-        result = runner(
+        result = await asyncio.to_thread(
+            runner,
             current_patch,
             workspace_dir=workspace_dir,
             test_command=test_command,
@@ -143,7 +144,7 @@ async def run_sandbox_gate_with_repair(
         )
         current_patch = await asyncio.wait_for(
             engine.run_exploration(task, **repair_kwargs),
-            timeout=180.0,
+            timeout=90.0,
         )
 
     return current_patch
@@ -156,6 +157,8 @@ def apply_qa_gatekeeper(
     plan: StandardPlan | None,
     language: str = "en",
     is_fallback: bool = False,
+    workspace_dir: str | None = None,
+    last_good_contents: dict[str, str] | None = None,
 ) -> QAReviewReport:
     """Run QA Reviewer Gatekeeper audit, attach results to verification_details, and log."""
     qa_report = review_patch_against_plan(
@@ -164,6 +167,8 @@ def apply_qa_gatekeeper(
         task=task,
         language=language,
         is_fallback=is_fallback,
+        workspace_dir=workspace_dir,
+        last_good_contents=last_good_contents,
     )
     details = dict(patch_set.verification_details) if patch_set.verification_details else {}
     details["qa_review"] = qa_report.to_dict()

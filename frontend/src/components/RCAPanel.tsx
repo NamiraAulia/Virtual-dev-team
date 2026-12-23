@@ -521,6 +521,74 @@ export const RCAPanel: React.FC<RCAPanelProps> = ({
             </ul>
           )}
 
+          {vb.qa_review.health_delta && (
+            <div className="pt-2 border-t border-light-outline-variant/40 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="text-[11px] font-semibold text-light-on-surface-variant">
+                {t.rcaPanel.healthDeltaTitle} ({vb.qa_review.health_delta.category})
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="font-code text-[11px] px-2 py-0.5 rounded-md bg-light-surface-container-low border border-light-outline-variant">
+                  {vb.qa_review.health_delta.before_count} → {vb.qa_review.health_delta.after_count}
+                </span>
+                <span
+                  className={`px-2 py-0.5 rounded-md text-[11px] font-semibold border ${
+                    vb.qa_review.health_delta.resolved
+                      ? 'bg-success-container text-on-success-container border-light-outline-variant'
+                      : 'bg-light-error-container text-light-error border-light-error'
+                  }`}
+                >
+                  {vb.qa_review.health_delta.resolved
+                    ? t.rcaPanel.healthDeltaResolved
+                    : t.rcaPanel.healthDeltaRemaining}
+                </span>
+              </div>
+            </div>
+          )}
+
+          {(vb.sandbox_test || vb.sandbox) && (() => {
+            const sb = vb.sandbox_test || vb.sandbox;
+            if (!sb) return null;
+            const isTimeout = 'stage' in sb && sb.stage === 'timeout';
+            const sbPassed = Boolean(sb.passed);
+            const cmdText = Array.isArray(sb.command) ? sb.command.join(' ') : sb.command;
+            return (
+              <div className="pt-2 border-t border-light-outline-variant/40 space-y-1">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-light-on-surface-variant">
+                    {t.rcaPanel.sandboxTestTitle}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    {typeof sb.duration_ms === 'number' && (
+                      <span className="text-[10px] font-code text-light-on-surface-variant">
+                        {(sb.duration_ms / 1000).toFixed(1)}s
+                      </span>
+                    )}
+                    <span
+                      className={`px-2 py-0.5 rounded-md text-[11px] font-semibold border ${
+                        sbPassed
+                          ? 'bg-success-container text-on-success-container border-light-outline-variant'
+                          : isTimeout
+                          ? 'bg-warning-container text-on-warning-container border-light-outline-variant'
+                          : 'bg-light-error-container text-light-error border-light-error'
+                      }`}
+                    >
+                      {sbPassed
+                        ? t.rcaPanel.sandboxPassed
+                        : isTimeout
+                        ? t.rcaPanel.sandboxTimeout
+                        : t.rcaPanel.sandboxFailed}
+                    </span>
+                  </div>
+                </div>
+                {cmdText && (
+                  <div className="text-[10px] font-code text-light-on-surface-variant truncate">
+                    {cmdText}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
           {vb.qa_review.suggested_tests.length > 0 && (
             <div className="pt-2 border-t border-light-outline-variant/40 space-y-1.5">
               <div className="text-[11px] font-semibold text-light-on-surface-variant">

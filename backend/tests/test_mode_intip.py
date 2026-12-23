@@ -182,6 +182,7 @@ class TestModeIntipReadOnly(unittest.TestCase):
 
     def test_search_block_must_match_exactly_once(self):
         mock_github = MagicMock(spec=GitHubAdapter)
+        mock_github.read_full_file = lambda p, _m=mock_github: _m.read_file(p)
         mock_github.read_file.return_value = {
             "content": "def a():\n    return 1\n\ndef b():\n    return 1\n"
         }

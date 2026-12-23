@@ -53,6 +53,7 @@ class QAReviewReport:
     hygiene_passed: bool
     findings: list[str] = field(default_factory=list)
     suggested_tests: list[str] = field(default_factory=list)
+    health_delta: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -64,18 +65,16 @@ class QAReviewReport:
             "hygiene_passed": self.hygiene_passed,
             "findings": self.findings,
             "suggested_tests": self.suggested_tests,
+            "health_delta": self.health_delta,
         }
 
 
 def _resolve_selected_option(plan: StandardPlan | None):
     if not plan or not plan.options:
         return None
-    target_id = (plan.selected_option or "").upper().strip()
-    if target_id:
-        for opt in plan.options:
-            if opt.id.upper() == target_id:
-                return opt
-    return plan.options[0]
+    from app.infrastructure.ai.policy_gate import resolve_plan_option
+
+    return resolve_plan_option(plan)
 
 
 def _generate_test_suggestions(
@@ -162,12 +161,110 @@ def _is_placeholder_fallback_patch(patch_set: PatchSet, is_fallback: bool = Fals
     return False
 
 
+def _extract_target_issue_info(task: TaskRecord | None) -> tuple[str | None, str | None]:
+    """Extract (category, function_name) from a [HEALTH] or scanner task."""
+    if not task:
+        return None, None
+    title = task.title or ""
+    desc = task.description or ""
+    category: str | None = None
+    m_cat = re.search(r"\*\*Category:\*\*\s*([a-zA-Z0-9_]+)", desc)
+    if m_cat:
+        category = m_cat.group(1).strip()
+    elif "[HEALTH]" in title:
+        m_title = re.search(r"Refactor\s+([a-zA-Z0-9_]+)\s+in", title)
+        if m_title:
+            category = m_title.group(1).strip()
+
+    func_name: str | None = None
+    m_fn = re.search(r"in\s+`([a-zA-Z_][a-zA-Z0-9_]*)`", desc) or re.search(r"in\s+`([a-zA-Z_][a-zA-Z0-9_]*)`", title)
+    if m_fn:
+        func_name = m_fn.group(1).strip()
+    return category, func_name
+
+
+def _rescan_patched_files(
+    patch_set: PatchSet,
+    task: TaskRecord | None,
+    workspace_dir: str | None = None,
+    pre_patch_files: dict[str, str] | None = None,
+) -> tuple[bool, list[str], dict[str, Any] | None]:
+    """Re-run StaticPreFilter on patched files and compute before-vs-after issue delta."""
+    category, func_name = _extract_target_issue_info(task)
+    if not category:
+        return True, [], None
+
+    from pathlib import Path
+    from app.infrastructure.ai.repo_scanner import StaticPreFilter
+
+    pre_contents: dict[str, str] = {}
+    patched_contents: dict[str, str] = {}
+    for action in patch_set.actions:
+        rel_path = action.file_path.strip().lstrip("./")
+        base_content: str | None = None
+        if pre_patch_files and rel_path in pre_patch_files:
+            base_content = pre_patch_files[rel_path]
+        elif workspace_dir:
+            candidate = Path(workspace_dir) / rel_path
+            if candidate.is_file():
+                try:
+                    base_content = candidate.read_text(encoding="utf-8", errors="replace")
+                except Exception:
+                    base_content = None
+        if base_content is None:
+            continue
+        pre_contents[rel_path] = base_content
+        if action.search_block:
+            match_count = base_content.count(action.search_block)
+            if match_count == 0:
+                return False, [f"{rel_path}: search_block tidak ditemukan (0 kecocokan)."], None
+            if match_count > 1:
+                return False, [
+                    f"{rel_path}: search_block cocok {match_count} kali, harus tepat 1 kali."
+                ], None
+            patched_contents[rel_path] = base_content.replace(
+                action.search_block, action.replace_block or "", 1
+            )
+        else:
+            patched_contents[rel_path] = action.replace_block or ""
+
+    if not patched_contents:
+        return True, [], None
+
+    def _matching_signals(files_map: dict[str, str]) -> list[str]:
+        sigs = StaticPreFilter.scan_files(files_map)
+        hits: list[str] = []
+        for sig in sigs:
+            if sig.category != category:
+                continue
+            if func_name and func_name not in sig.message:
+                continue
+            hits.append(f"{sig.file_path}: {sig.message}")
+        return hits
+
+    before_hits = _matching_signals(pre_contents)
+    remaining = _matching_signals(patched_contents)
+    health_delta = {
+        "category": category,
+        "before_count": len(before_hits),
+        "after_count": len(remaining),
+        "resolved": len(remaining) == 0,
+        "files_checked": sorted(patched_contents.keys()),
+    }
+
+    return len(remaining) == 0, remaining, health_delta
+
+
 def review_patch_against_plan(
     patch_set: PatchSet,
     plan: StandardPlan | None = None,
     task: TaskRecord | None = None,
     language: str = "en",
     is_fallback: bool = False,
+    required_files: set[str] | None = None,
+    workspace_dir: str | None = None,
+    pre_patch_files: dict[str, str] | None = None,
+    last_good_contents: dict[str, str] | None = None,
 ) -> QAReviewReport:
     """
     Audit a PatchSet against the approved StandardPlan, security rules, and diff hygiene.
@@ -197,13 +294,44 @@ def review_patch_against_plan(
 
     # 1. Plan Scope Alignment (40 pts)
     plan_alignment_passed = True
+    missing_required = False
     chosen_opt = _resolve_selected_option(plan)
     if chosen_opt and chosen_opt.affected_files:
         allowed_files = {f.strip().lstrip("./") for f in chosen_opt.affected_files if f.strip()}
+        if required_files is not None:
+            req_files = {f.strip().lstrip("./") for f in required_files if f.strip()}
+        elif len(allowed_files) > 1:
+            req_files = set(allowed_files)
+            if workspace_dir:
+                from pathlib import Path
+
+                ws_root = Path(workspace_dir)
+                if ws_root.is_dir():
+                    def _exists_in_ws(rel_path: str) -> bool:
+                        if (ws_root / rel_path).is_file():
+                            return True
+                        if ws_root.name == "backend" and rel_path.startswith("backend/"):
+                            return (ws_root.parent / rel_path).is_file()
+                        return False
+
+                    req_files = {
+                        rf
+                        for rf in req_files
+                        if _exists_in_ws(rf)
+                        or (pre_patch_files is not None and rf in pre_patch_files)
+                    }
+            elif pre_patch_files is not None:
+                req_files = {rf for rf in req_files if rf in pre_patch_files}
+        else:
+            req_files = set()
         patched_files = {a.file_path.strip().lstrip("./") for a in patch_set.actions}
         out_of_scope = sorted(
             pf for pf in patched_files
             if pf not in allowed_files and not any(pf.endswith(af) or af.endswith(pf) for af in allowed_files)
+        )
+        missing = sorted(
+            rf for rf in req_files
+            if rf not in patched_files and not any(pf.endswith(rf) or rf.endswith(pf) for pf in patched_files)
         )
         if out_of_scope:
             plan_alignment_passed = False
@@ -212,6 +340,15 @@ def review_patch_against_plan(
                 f"Peringatan cakupan rencana (Opsi {chosen_opt.id}): file di luar target rencana dimodifikasi ({files_str})."
                 if is_id
                 else f"Plan scope drift (Option {chosen_opt.id}): modified file(s) outside planned target ({files_str})."
+            )
+        if missing:
+            plan_alignment_passed = False
+            missing_required = True
+            missing_str = ", ".join(missing)
+            findings.append(
+                f"Rencana tidak lengkap (Opsi {chosen_opt.id}): file wajib belum dimodifikasi ({missing_str})."
+                if is_id
+                else f"Incomplete plan implementation (Option {chosen_opt.id}): required file(s) missing ({missing_str})."
             )
 
     # 2. Security & Secret Scan (40 pts)
@@ -239,14 +376,94 @@ def review_patch_against_plan(
                     else f"Diff hygiene in `{action.file_path}`: newly introduced `{label}` in replace_block."
                 )
 
+    # 4. Post-patch Static Rescan (verify targeted issue is resolved)
+    rescan_passed, rescan_hits, health_delta = _rescan_patched_files(
+        patch_set=patch_set,
+        task=task,
+        workspace_dir=workspace_dir,
+        pre_patch_files=pre_patch_files,
+    )
+    if not rescan_passed:
+        findings.append(
+            f"Isu target masih terdeteksi setelah patch: {'; '.join(rescan_hits)}"
+            if is_id
+            else f"Targeted static issue still present after patch: {'; '.join(rescan_hits)}"
+        )
+
+    syntax_gate_passed = True
+    if not is_fallback:
+        from pathlib import Path
+        from app.infrastructure.ai.ast_verifier import DEF_RE, verify_syntax_patch
+
+        plan_text_parts: list[str] = []
+        if plan:
+            chosen = _resolve_selected_option(plan)
+            if chosen:
+                plan_text_parts.append(chosen.title)
+                plan_text_parts.extend(chosen.steps)
+            plan_text_parts.append(plan.problem_summary or "")
+        plan_text = "\n".join(plan_text_parts)
+
+        for action in patch_set.actions:
+            rel_path = action.file_path.strip().lstrip("./")
+            if not rel_path.endswith(".py"):
+                continue
+            base_content: str | None = None
+            if pre_patch_files and rel_path in pre_patch_files:
+                base_content = pre_patch_files[rel_path]
+            elif workspace_dir:
+                candidate = Path(workspace_dir) / rel_path
+                if candidate.is_file():
+                    try:
+                        base_content = candidate.read_text(encoding="utf-8", errors="replace")
+                    except Exception:
+                        base_content = None
+            if base_content is None:
+                continue
+            if action.search_block:
+                cnt = base_content.count(action.search_block)
+                if cnt != 1:
+                    syntax_gate_passed = False
+                    findings.append(
+                        f"{rel_path}: search_block cocok {cnt} kali (harus tepat 1)."
+                        if is_id
+                        else f"{rel_path}: search_block matched {cnt} times (must match exactly once)."
+                    )
+                    continue
+                patched_code = base_content.replace(action.search_block, action.replace_block or "", 1)
+            else:
+                patched_code = action.replace_block or ""
+
+            last_good = last_good_contents.get(rel_path) if last_good_contents else None
+            expected_syms = set(DEF_RE.findall(base_content))
+            if last_good:
+                expected_syms |= set(DEF_RE.findall(last_good))
+            allowed_removals = {
+                sym
+                for sym in expected_syms
+                if re.search(rf"\b{re.escape(sym)}\b", plan_text)
+                and any(kw in plan_text.lower() for kw in ("hapus", "remove", "delete", "rename", "ganti nama", "drop"))
+            }
+            syn_errors = verify_syntax_patch(
+                base_content,
+                patched_code,
+                last_good,
+                allowed_removals=allowed_removals,
+            )
+            if syn_errors:
+                syntax_gate_passed = False
+                findings.extend(f"{rel_path}: {err}" for err in syn_errors)
+
     # Compute deterministic QA score
     qa_score = (
         (40.0 if plan_alignment_passed else 15.0)
         + (40.0 if security_passed else 0.0)
         + (20.0 if hygiene_passed else 10.0)
     )
+    if not rescan_passed or not syntax_gate_passed:
+        qa_score = min(qa_score, 40.0)
 
-    if not security_passed:
+    if not security_passed or missing_required or not rescan_passed or not syntax_gate_passed:
         passed = False
         verdict = "changes_requested"
     elif not plan_alignment_passed or not hygiene_passed:
@@ -272,4 +489,5 @@ def review_patch_against_plan(
         hygiene_passed=hygiene_passed,
         findings=findings,
         suggested_tests=suggested_tests,
+        health_delta=health_delta,
     )

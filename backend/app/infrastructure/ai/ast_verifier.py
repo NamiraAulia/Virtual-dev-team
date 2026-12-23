@@ -14,10 +14,34 @@ Computes a deterministic confidence score and invariant breakdown for telemetry 
 
 import ast
 import json
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
 from app.domain.patch import PatchSet
+
+DEF_RE = re.compile(r"^\s*(?:async\s+def|def|class)\s+(\w+)", re.M)
+
+
+def verify_syntax_patch(
+    original: str,
+    patched: str,
+    last_good: str | None = None,
+    allowed_removals: set[str] | None = None,
+) -> list[str]:
+    """Verify patched Python code parses cleanly and does not drop functions/classes."""
+    try:
+        ast.parse(patched)
+    except SyntaxError as e:
+        return [f"Masih syntax error di baris {e.lineno}: {e.msg}"]
+
+    expected = set(DEF_RE.findall(original))
+    if last_good:
+        expected |= set(DEF_RE.findall(last_good))
+    if allowed_removals:
+        expected -= allowed_removals
+    missing = expected - set(DEF_RE.findall(patched))
+    return [f"Fungsi/class hilang: {sorted(missing)}"] if missing else []
 from app.infrastructure.github.adapter import GitHubAdapter
 
 
@@ -240,7 +264,12 @@ def verify_patch_set(
 
         if action.file_path not in file_buffers:
             try:
-                file_data = github.read_file(file_path=action.file_path)
+                full_reader = getattr(github, "read_full_file", None)
+                file_data = (
+                    full_reader(action.file_path)
+                    if callable(full_reader)
+                    else github.read_file(file_path=action.file_path)
+                )
             except Exception as e:
                 return VerificationReport(
                     passed=False,

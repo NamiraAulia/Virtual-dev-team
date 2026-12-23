@@ -37,3 +37,10 @@ Status implementasi berdasarkan `docs/PRD_Virtual_Dev_Team.md`.
 
 ## Backlog Bug & Perbaikan Aktif
 - [x] **Bug Persistensi Add Project & Scan Repo (`supabase_client.py`):** Menambahkan `DatabasePersistenceError` agar kegagalan `create_project` / `update_project` pada koneksi Supabase aktif tidak diam-diam fallback ke `_mem_projects` (`/tmp/local_db.json`), menambahkan retry tanpa `autonomy_level` di `update_project`, surfacing `HTTP 503` di `projects.py`, tabel `projects` + `agent_states` di `backend/supabase_schema.sql`, serta unit test `test_project_persistence.py`.
+- [x] **Akurasi Scanner & Anti-Fake-Patch (`adapter.py`, `patch_generator.py`, `patch_context.py`, `plan_generator.py`):**
+  - Menghapus generator patch palsu (`generate_contextual_patch` / `[Fallback Mode — AI Patch Gagal]`) agar kegagalan AI melaporkan error nyata (`ExplorationExecutionError`) dan mengembalikan status task agar dapat dicoba ulang tanpa menyimpan patch kosmetik.
+  - Memisahkan `read_full_file()` (tanpa pemotongan 200 baris) untuk scanner, pemeriksa AST, prefetch prompt, dan ekspor patch, sementara `read_file()` tetap menjaga batas 200 baris untuk tool penjelajahan AI.
+- [x] **Fallback `search_code` Git Tree, Revalidasi Task Stale, & Kunci PR QA (`adapter.py`, `task_revalidator.py`, `tasks.py`, `ActionControls.tsx`):**
+  - Menambahkan fallback pencarian berbasis Git tree + konten file penuh di `GitHubAdapter.search_code()` ketika GitHub Code Search API mengembalikan hasil kosong atau error.
+  - Menambahkan validasi ulang $0-token (`task_revalidator.py`) sebelum `PlanGeneratorUseCase` dan `PatchGeneratorUseCase` memanggil LLM agar task scanner / `[HEALTH]` yang sudah tidak valid otomatis ditutup ke `rejected`.
+  - Mengunci pembuatan Draft PR di backend (`POST /api/v1/tasks/{id}/approve`) dan UI (`ActionControls.tsx`) bila status `needs_review`, QA `changes_requested` / gagal, atau patch berupa placeholder fallback (`test_pipeline_reliability_guards.py`).

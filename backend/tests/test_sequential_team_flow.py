@@ -60,19 +60,25 @@ class TestSequentialTeamFlow(unittest.IsolatedAsyncioTestCase):
         self._persist_patcher.stop()
         self._load_patcher.stop()
 
+    @patch("app.main.get_settings")
     @patch("app.main.plan_generator_use_case")
-    async def test_queued_task_runs_plan_first(self, mock_plan_uc):
+    async def test_queued_task_runs_plan_first(self, mock_plan_uc, mock_get_settings):
+        mock_settings = MagicMock()
+        mock_settings.autonomous_decision_enabled = False
+        mock_get_settings.return_value = mock_settings
         mock_plan_uc.execute = AsyncMock(return_value=(_make_task("t-q1", TaskStatus.PLAN_READY), _make_plan("t-q1")))
         await _process_queued_task("t-q1")
         mock_plan_uc.execute.assert_awaited_once()
         self.assertEqual(mock_plan_uc.execute.call_args.kwargs["task_id"], "t-q1")
 
+    @patch("app.presentation.api_v1.tasks.autonomous_decision_service")
     @patch("app.presentation.api_v1.tasks.plan_generator_use_case")
-    def test_run_on_pending_triggers_detective_and_pm(self, mock_plan_uc):
+    def test_run_on_pending_triggers_detective_and_pm(self, mock_plan_uc, mock_auto_decide):
         pending_task = _make_task("t-run-1", TaskStatus.PENDING)
         plan_ready_task = _make_task("t-run-1", TaskStatus.PLAN_READY)
         self.mock_db.get_task.return_value = pending_task
         mock_plan_uc.execute = AsyncMock(return_value=(plan_ready_task, _make_plan("t-run-1")))
+        mock_auto_decide.maybe_auto_decide = AsyncMock(return_value=(plan_ready_task, None))
 
         res = self.client.post("/api/v1/tasks/t-run-1/run")
         self.assertEqual(res.status_code, 200)

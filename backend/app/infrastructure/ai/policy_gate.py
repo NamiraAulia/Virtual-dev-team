@@ -127,7 +127,14 @@ def evaluate_patch_risk(
     if hits:
         high.append(("sensitive_path", f"Touches sensitive paths: {', '.join(hits)}."))
     if isinstance(sandbox, dict) and not sandbox.get("passed") and sandbox.get("stage") != "apply_patch":
-        high.append(("sandbox_tests_failed", "Sandbox tests failed after bounded self-repair."))
+        sb_status = sandbox.get("status")
+        sb_stage = sandbox.get("stage")
+        if sb_status == "timeout" or sb_stage == "timeout":
+            medium.append(("sandbox_timeout", "Sandbox tests timed out before completion; unverified."))
+        elif sb_status == "infra_error" or sb_stage == "skipped":
+            medium.append(("sandbox_infra_error", "Sandbox execution skipped due to infrastructure error."))
+        else:
+            high.append(("sandbox_tests_failed", "Sandbox tests failed after bounded self-repair."))
     if qa and qa.get("passed") is False and qa.get("security_passed") is not False:
         high.append(("qa_changes_requested", "QA Gatekeeper requested changes."))
 
@@ -176,12 +183,19 @@ def extract_option_id(raw: Optional[str]) -> Optional[str]:
 
 
 def resolve_plan_option(plan: "StandardPlan", preferred_option: Optional[str] = None) -> "PlanOption":
-    """Return the matching PlanOption for preferred_option / recommendation, or the first option."""
-    target_id = extract_option_id(preferred_option) or extract_option_id(plan.recommendation)
+    """Return the matching PlanOption for preferred_option / selected_option / recommendation."""
+    target_id = (
+        extract_option_id(preferred_option)
+        or extract_option_id(getattr(plan, "selected_option", None))
+        or extract_option_id(plan.recommendation)
+    )
     if target_id:
         for opt in plan.options:
             if opt.id.upper().strip() == target_id:
                 return opt
+        raise ValueError(f"Opsi plan tidak ditemukan: {target_id!r}")
+    if not plan.options:
+        raise ValueError("Plan does not contain any options.")
     return plan.options[0]
 
 

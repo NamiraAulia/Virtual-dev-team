@@ -147,6 +147,68 @@ class TestPatchGeneratorUseCase(unittest.IsolatedAsyncioTestCase):
         # Verify task status was reverted to pending
         self.mock_db.update_task_status.assert_any_call("task-uuid-1234", TaskStatus.PENDING)
 
+    async def test_gate_failure_sets_needs_review_and_non_null_confidence(self) -> None:
+        from datetime import datetime, timezone
+        from unittest.mock import patch
+        from app.domain.patch import PatchAction, PatchSet
+        from app.domain.task import TaskRecord
+        from app.infrastructure.ai.sandbox_runner import SandboxTestResult
+
+        now = datetime.now(timezone.utc)
+        self.mock_db.get_task.return_value = TaskRecord(
+            id="task-uuid-1234",
+            title="Fix bug",
+            description="Fix bug in app.py",
+            repo_full_name="owner/repo",
+            status=TaskStatus.APPROVED,
+            created_at=now,
+            updated_at=now,
+        )
+        self.mock_db.get_plan.return_value = None
+
+        class AlwaysFailPatchEngine:
+            model_name = "mock-model"
+
+            async def run_exploration(self, task, **kwargs):
+                return PatchSet(
+                    task_id=task.id,
+                    summary="Attempted fix",
+                    confidence_score=None,
+                    actions=[
+                        PatchAction(
+                            file_path="app.py",
+                            search_block="def a():\n    return 1",
+                            replace_block="def a():\n    return 2",
+                            explanation="Fix",
+                        )
+                    ],
+                )
+
+        def fail_sandbox(patch_set, workspace_dir=".", test_command=None):
+            return SandboxTestResult(
+                passed=False,
+                status="failed",
+                stage="completed",
+                exit_code=1,
+                error_summary="Test failed",
+            )
+
+        uc = PatchGeneratorUseCase(
+            engine_factory=lambda **kw: AlwaysFailPatchEngine(),
+            github_factory=lambda **kw: MagicMock(),
+            sandbox_runner=fail_sandbox,
+            max_sandbox_repairs=5,  # Must be capped at 2 repairs max
+        )
+        with patch("app.use_cases.patch_generator.task_event_bus.publish", new=AsyncMock()):
+            _, final_patch = await uc.execute("task-uuid-1234", db=self.mock_db, settings=self.mock_settings)
+
+        self.assertEqual(final_patch.verification_details["sandbox_repair_attempts"], 2)
+        self.assertEqual(final_patch.verification_details["final_gate_status"], "needs_review")
+        self.assertIsNotNone(final_patch.confidence_score)
+        final_status_call = self.mock_db.update_task_status.call_args_list[-1]
+        self.assertEqual(final_status_call.args[1], TaskStatus.NEEDS_REVIEW)
+        self.assertIsNotNone(final_status_call.kwargs.get("confidence_score"))
+
 
 if __name__ == "__main__":
     unittest.main()

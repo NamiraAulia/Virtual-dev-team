@@ -16,6 +16,7 @@ import logging
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from dataclasses import dataclass, field
@@ -35,6 +36,7 @@ class SandboxTestResult:
 
     passed: bool
     stage: str  # "completed" | "apply_patch" | "timeout" | "skipped"
+    status: str = ""  # "passed" | "failed" | "timeout" | "infra_error"
     exit_code: int = 0
     command: list[str] = field(default_factory=list)
     duration_ms: float = 0.0
@@ -43,10 +45,22 @@ class SandboxTestResult:
     stderr: str = ""
     error_summary: str | None = None
 
+    def __post_init__(self) -> None:
+        if not self.status:
+            if self.passed:
+                self.status = "passed"
+            elif self.stage == "timeout":
+                self.status = "timeout"
+            elif self.stage == "skipped":
+                self.status = "infra_error"
+            else:
+                self.status = "failed"
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "passed": self.passed,
             "stage": self.stage,
+            "status": self.status,
             "exit_code": self.exit_code,
             "command": self.command,
             "duration_ms": round(self.duration_ms, 1),
@@ -79,11 +93,18 @@ def _apply_patch_set_to_dir(patch_set: PatchSet, sandbox_dir: Path) -> tuple[boo
         if target_path.exists():
             original = target_path.read_text(encoding="utf-8")
             if action.search_block:
-                if action.search_block not in original:
+                match_count = original.count(action.search_block)
+                if match_count == 0:
                     return (
                         False,
                         applied_files,
                         f"search_block not found in '{action.file_path}' during sandbox apply.",
+                    )
+                if match_count > 1:
+                    return (
+                        False,
+                        applied_files,
+                        f"search_block in '{action.file_path}' matched {match_count} times, but must match exactly once.",
                     )
                 updated = original.replace(action.search_block, action.replace_block, 1)
             else:
@@ -119,12 +140,14 @@ def run_sandbox_tests(
     patch_set: PatchSet,
     workspace_dir: str | Path,
     test_command: Sequence[str] | None = None,
-    timeout_seconds: int = 30,
+    timeout_seconds: int | None = None,
 ) -> SandboxTestResult:
     """
     Materialize `workspace_dir` into an isolated temp directory, apply `patch_set`,
     and run `test_command` (defaults to `python3 -m unittest discover -s tests`).
     """
+    if timeout_seconds is None:
+        timeout_seconds = int(os.environ.get("SANDBOX_TIMEOUT_SECONDS", "45"))
     src_path = Path(workspace_dir)
     if not src_path.exists() or not src_path.is_dir():
         return SandboxTestResult(
@@ -134,7 +157,7 @@ def run_sandbox_tests(
             error_summary=f"Workspace directory '{workspace_dir}' does not exist.",
         )
 
-    cmd = list(test_command) if test_command else ["python3", "-m", "unittest", "discover", "-s", "tests"]
+    cmd = list(test_command) if test_command else [sys.executable, "-m", "unittest", "discover", "-s", "tests"]
     start = time.perf_counter()
 
     with tempfile.TemporaryDirectory(prefix="vdt_sandbox_") as tmp_dir:
@@ -154,23 +177,40 @@ def run_sandbox_tests(
                 error_summary=apply_err,
             )
 
+        has_backend_tests = not (sandbox_path / "tests").is_dir() and (sandbox_path / "backend" / "tests").is_dir()
+        run_cwd = sandbox_path
         if test_command:
             cmd = list(test_command)
-        elif not (sandbox_path / "tests").is_dir() and (sandbox_path / "backend" / "tests").is_dir():
-            cmd = ["python3", "-m", "unittest", "discover", "-s", "backend/tests", "-t", "backend"]
+            if Path(cmd[0]).name in ("npm", "npx", "node"):
+                for nm_rel in ("node_modules", "frontend/node_modules"):
+                    src_nm = src_path / nm_rel
+                    dst_nm = sandbox_path / nm_rel
+                    if src_nm.is_dir() and dst_nm.parent.is_dir() and not dst_nm.exists():
+                        os.symlink(src_nm, dst_nm, target_is_directory=True)
+            references_backend_prefix = any(str(arg).startswith(("backend/", "backend\\")) for arg in cmd)
+            references_tests_rel = any(
+                str(arg) == "tests" or str(arg).startswith(("tests/", "tests\\"))
+                for arg in cmd
+            )
+            if has_backend_tests and references_tests_rel and not references_backend_prefix:
+                run_cwd = sandbox_path / "backend"
+        elif has_backend_tests:
+            cmd = [sys.executable, "-m", "unittest", "discover", "-s", "tests"]
+            run_cwd = sandbox_path / "backend"
         else:
-            cmd = ["python3", "-m", "unittest", "discover", "-s", "tests"]
+            cmd = [sys.executable, "-m", "unittest", "discover", "-s", "tests"]
 
-        env = os.environ.copy()
+        _allowed_env = ("PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TEMP", "TMP", "VIRTUAL_ENV")
+        env = {k: os.environ[k] for k in _allowed_env if k in os.environ}
         if (sandbox_path / "backend").is_dir() and not (sandbox_path / "tests").is_dir():
-            env["PYTHONPATH"] = str(sandbox_path / "backend")
+            env["PYTHONPATH"] = f"{sandbox_path / 'backend'}{os.pathsep}{sandbox_path}"
         else:
             env["PYTHONPATH"] = str(sandbox_path)
 
         try:
             proc = subprocess.run(
                 cmd,
-                cwd=str(sandbox_path),
+                cwd=str(run_cwd),
                 env=env,
                 capture_output=True,
                 text=True,

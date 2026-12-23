@@ -259,6 +259,43 @@ class StaticPreFilter:
                     seen[digest] = (path, normalized[i][0])
         return signals
 
+    @staticmethod
+    def _python_function_complexities(content: str) -> list[tuple[str, int, int]]:
+        """Compute per-function AST branch complexity for Python files (ignores docstrings/strings)."""
+        try:
+            tree = ast.parse(content)
+        except SyntaxError:
+            return []
+
+        branch_types: tuple[type[ast.AST], ...] = (
+            ast.If,
+            ast.For,
+            ast.AsyncFor,
+            ast.While,
+            ast.ExceptHandler,
+            ast.IfExp,
+        )
+        match_type = getattr(ast, "Match", None)
+        if match_type is not None:
+            branch_types = branch_types + (match_type,)
+
+        results: list[tuple[str, int, int]] = []
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            branches = 0
+            for child in ast.walk(node):
+                if child is not node and isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    continue
+                if isinstance(child, branch_types):
+                    branches += 1
+                elif isinstance(child, ast.BoolOp):
+                    branches += max(0, len(child.values) - 1)
+                elif isinstance(child, ast.comprehension):
+                    branches += len(child.ifs)
+            results.append((node.name, node.lineno, branches))
+        return results
+
     @classmethod
     def _find_unused_functions(
         cls,
@@ -336,14 +373,16 @@ class StaticPreFilter:
             if not is_test_or_rule_file:
                 ok, err_msg = validate_patched_syntax(path, content)
                 if not ok and err_msg:
+                    line_match = re.search(r"at line (\d+)", err_msg)
+                    err_line = int(line_match.group(1)) if line_match else 1
                     signals.append(
                         StaticSignal(
                             file_path=path,
-                            line_number=1,
+                            line_number=err_line,
                             category="syntax_error",
                             severity="high",
                             message=err_msg,
-                            snippet=cls.extract_snippet(content, 1),
+                            snippet=cls.extract_snippet(content, err_line, radius=30),
                         )
                     )
 
@@ -367,18 +406,32 @@ class StaticPreFilter:
             imports, funcs = cls._extract_imports_and_functions(path, content)
             file_funcs[path] = funcs
 
-            complexity = len(_BRANCH_PATTERN.findall(content))
-            if complexity > 30:
-                signals.append(
-                    StaticSignal(
-                        file_path=path,
-                        line_number=1,
-                        category="high_complexity",
-                        severity="medium",
-                        message=f"High cyclomatic complexity (~{complexity} branch points) in {path}",
-                        snippet=cls.extract_snippet(content, 1),
+            if path.endswith(".py"):
+                for func_name, func_lineno, func_complexity in cls._python_function_complexities(content):
+                    if func_complexity > 15:
+                        signals.append(
+                            StaticSignal(
+                                file_path=path,
+                                line_number=func_lineno,
+                                category="high_complexity",
+                                severity="medium",
+                                message=f"High cyclomatic complexity (~{func_complexity} branch points) in `{func_name}` ({path}:{func_lineno})",
+                                snippet=cls.extract_snippet(content, func_lineno),
+                            )
+                        )
+            else:
+                complexity = len(_BRANCH_PATTERN.findall(content))
+                if complexity > 30:
+                    signals.append(
+                        StaticSignal(
+                            file_path=path,
+                            line_number=1,
+                            category="high_complexity",
+                            severity="medium",
+                            message=f"High cyclomatic complexity (~{complexity} branch points) in {path}",
+                            snippet=cls.extract_snippet(content, 1),
+                        )
                     )
-                )
 
             loc = sum(1 for ln in content.splitlines() if ln.strip())
             if len(funcs) >= 15 or loc > 450:

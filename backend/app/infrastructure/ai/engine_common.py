@@ -176,3 +176,15 @@ def verify_patch_set_locally(
     patch_set.confidence_score = report.confidence_score
     patch_set.verification_details = report.to_dict()
     return True, None
+
+
+def format_missing_planned_files_notice(missing_planned: list[str]) -> str:
+    """Build a prompt notice for planned files that do not exist in the repository yet."""
+    return (
+        "--- [Non-Existent Planned Files Notice] ---\n"
+        "The following file(s) from the approved plan do NOT exist in the repository yet: "
+        f"{', '.join(missing_planned)}.\n"
+        "Do NOT attempt to edit or create them with empty search_block (search_block must match existing code). "
+        "Focus your PatchActions on the existing target file(s) in the repository.\n"
+        "--- [End of Notice] ---"
+    )
