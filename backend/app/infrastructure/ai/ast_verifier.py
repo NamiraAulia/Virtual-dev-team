@@ -73,6 +73,56 @@ class VerificationReport:
         }
 
 
+def _handle_comments(
+    ch: str, nxt: str, i: int, line_num: int, in_line_comment: bool, in_block_comment: bool
+) -> tuple[int, int, bool, bool, bool]:
+    if ch == "\n":
+        return i + 1, line_num + 1, False, False, True
+    if in_line_comment:
+        return i + 1, line_num, True, in_block_comment, True
+    if in_block_comment:
+        if ch == "*" and nxt == "/":
+            return i + 2, line_num, False, False, True
+        return i + 1, line_num, False, True, True
+    if ch == "/" and nxt == "/":
+        return i + 2, line_num, True, False, True
+    if ch == "/" and nxt == "*":
+        return i + 2, line_num, False, True, True
+    return i, line_num, in_line_comment, in_block_comment, False
+
+
+def _handle_strings(
+    ch: str, i: int, in_single: bool, in_double: bool, in_template: bool, file_path: str
+) -> tuple[int, bool, bool, bool, bool]:
+    if in_single:
+        if ch == "\\":
+            return i + 2, True, in_double, in_template, True
+        if ch == "'":
+            return i + 1, False, in_double, in_template, True
+        return i + 1, True, in_double, in_template, True
+    if in_double:
+        if ch == "\\":
+            return i + 2, in_single, True, in_template, True
+        if ch == '"':
+            return i + 1, in_single, False, in_template, True
+        return i + 1, in_single, True, in_template, True
+    if in_template:
+        if ch == "\\":
+            return i + 2, in_single, in_double, True, True
+        if ch == "`":
+            return i + 1, in_single, in_double, False, True
+        return i + 1, in_single, in_double, True, True
+
+    is_jsx_like = file_path.endswith((".tsx", ".jsx"))
+    if not is_jsx_like and ch == "'":
+        return i + 1, True, in_double, in_template, True
+    if ch == '"':
+        return i + 1, in_single, True, in_template, True
+    if ch == "`":
+        return i + 1, in_single, in_double, True, True
+    return i, in_single, in_double, in_template, False
+
+
 def _check_balanced_delimiters(code: str, file_path: str) -> tuple[bool, str | None]:
     """
     Lexical scanner for JS/TS/JSX/TSX/CSS files that verifies balanced (), [], {}
@@ -96,75 +146,16 @@ def _check_balanced_delimiters(code: str, file_path: str) -> tuple[bool, str | N
         ch = code[i]
         nxt = code[i + 1] if i + 1 < n else ""
 
-        if ch == "\n":
-            line_num += 1
-            in_line_comment = False
-            i += 1
+        i, line_num, in_line_comment, in_block_comment, handled = _handle_comments(
+            ch, nxt, i, line_num, in_line_comment, in_block_comment
+        )
+        if handled:
             continue
 
-        if in_line_comment:
-            i += 1
-            continue
-
-        if in_block_comment:
-            if ch == "*" and nxt == "/":
-                in_block_comment = False
-                i += 2
-            else:
-                i += 1
-            continue
-
-        if in_single:
-            if ch == "\\":
-                i += 2
-                continue
-            if ch == "'":
-                in_single = False
-            i += 1
-            continue
-
-        if in_double:
-            if ch == "\\":
-                i += 2
-                continue
-            if ch == '"':
-                in_double = False
-            i += 1
-            continue
-
-        if in_template:
-            if ch == "\\":
-                i += 2
-                continue
-            if ch == "`":
-                in_template = False
-            i += 1
-            continue
-
-        # Comment starts
-        if ch == "/" and nxt == "/":
-            in_line_comment = True
-            i += 2
-            continue
-        if ch == "/" and nxt == "*":
-            in_block_comment = True
-            i += 2
-            continue
-
-        # String starts (note: in JSX/TSX single quotes in plain text like "don't" can appear;
-        # we only track `"` and `` ` `` strictly for TSX/JSX to avoid false positives on apostrophes in JSX text)
-        is_jsx_like = file_path.endswith((".tsx", ".jsx"))
-        if not is_jsx_like and ch == "'":
-            in_single = True
-            i += 1
-            continue
-        if ch == '"':
-            in_double = True
-            i += 1
-            continue
-        if ch == "`":
-            in_template = True
-            i += 1
+        i, in_single, in_double, in_template, handled = _handle_strings(
+            ch, i, in_single, in_double, in_template, file_path
+        )
+        if handled:
             continue
 
         if ch in opening:
