@@ -138,8 +138,9 @@ class RepoScannerUseCase:
         ][:max_files]
 
         file_contents: dict[str, str] = {}
+        full_reader = getattr(gh_adapter, "read_full_file", None)
         for path in scannable_paths:
-            raw = gh_adapter.read_file(path)
+            raw = full_reader(path) if callable(full_reader) else gh_adapter.read_file(path)
             if isinstance(raw, dict):
                 if "error" not in raw and isinstance(raw.get("content"), str):
                     file_contents[path] = raw["content"]
@@ -262,8 +263,9 @@ class RepoScannerUseCase:
         selected_paths = [p for p in candidate_paths if path_filter(p)][:max_files]
 
         file_contents: dict[str, str] = {}
+        full_reader = getattr(gh_adapter, "read_full_file", None)
         for path in selected_paths:
-            raw = gh_adapter.read_file(path)
+            raw = full_reader(path) if callable(full_reader) else gh_adapter.read_file(path)
             if isinstance(raw, dict):
                 if "error" not in raw and isinstance(raw.get("content"), str):
                     file_contents[path] = raw["content"]

@@ -221,6 +221,52 @@ class PlanGeneratorUseCase:
             repo_full_name=task.repo_full_name,
         )
 
+        # $0-token pre-run revalidation for static scanner / Code Health tasks:
+        # if the reported issue no longer exists on the full file, close immediately.
+        from app.use_cases.task_revalidator import mark_task_stale_and_log, revalidate_static_task_issue
+
+        is_valid_issue, stale_reason = await asyncio.to_thread(
+            revalidate_static_task_issue, task, github, language
+        )
+        if not is_valid_issue and stale_reason:
+            logger.info("PlanGenerator: Closing stale/false-positive task id=%s: %s", task.id, stale_reason)
+            closed_task = mark_task_stale_and_log(db, task, stale_reason)
+            await task_event_bus.publish(
+                task.id,
+                "status",
+                {"status": TaskStatus.REJECTED.value, "summary": stale_reason},
+            )
+            noop_plan = StandardPlan(
+                task_id=task.id,
+                problem_summary=stale_reason,
+                knowns=[stale_reason],
+                unknowns=[],
+                options=[
+                    PlanOption(
+                        id="A",
+                        title="No Action Needed (Issue Resolved)",
+                        steps=[stale_reason],
+                        affected_files=[],
+                        estimated_effort="0m",
+                        risks="None",
+                    )
+                ],
+                impact=ImpactAssessment(
+                    functionality="None",
+                    data_integrity="None",
+                    performance="None",
+                    security="None",
+                ),
+                recommendation="Option A",
+                recommendation_reason=stale_reason,
+                test_suggestions=[],
+                questions_for_owner=[],
+                is_fallback=True,
+                fallback_reason=stale_reason,
+                model_used="static-revalidator-0-token",
+            )
+            return closed_task, noop_plan
+
         # Build prompt and context
         context_blocks: list[str] = []
         proj_ctx = await asyncio.to_thread(github.read_project_context)
@@ -229,8 +275,20 @@ class PlanGeneratorUseCase:
 
         prefetched = await asyncio.to_thread(github.prefetch_relevant_files, f"{task.title}\n{task.description}")
         if prefetched:
+            # Give the planner the whole file (old 3500-char cap cut files mid-way, so the
+            # AI guessed at code it never saw). Large files are cut with an explicit marker.
+            max_chars = 24000
             for p, c in list(prefetched.items())[:4]:
-                context_blocks.append(f"--- [File: {p}] ---\n{c[:3500]}\n--- [End {p}] ---")
+                if len(c) > max_chars:
+                    total_lines = c.count("\n") + 1
+                    shown_lines = c[:max_chars].count("\n") + 1
+                    body = (
+                        f"{c[:max_chars]}\n[TRUNCATED: file has {total_lines} lines, only lines 1-{shown_lines} "
+                        f"shown. Use read_file with start_line/end_line before making claims about the rest.]"
+                    )
+                else:
+                    body = c
+                context_blocks.append(f"--- [File: {p}] ---\n{body}\n--- [End {p}] ---")
 
         # Multi-level repository tree discovery so single-turn & tool-calling models see real source files
         code_extensions = (".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".java", ".rb", ".rs", ".sql", ".vue", ".svelte")
@@ -744,7 +802,7 @@ class PlanGeneratorUseCase:
 
             if attempt == 0 and last_error and any(x in str(last_error) for x in ["429", "RESOURCE_EXHAUSTED", "Quota exceeded"]):
                 delay_match = re.search(r"retry in (\d+(?:\.\d+)?)s", str(last_error))
-                retry_wait = min(float(delay_match.group(1)), 10.0) if delay_match else 5.0
+                retry_wait = min(float(delay_match.group(1)), 6.0) if delay_match else 3.0
                 await asyncio.sleep(retry_wait)
 
         raise last_error or RuntimeError("All Gemini model candidates failed during planning.")

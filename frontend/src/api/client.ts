@@ -219,7 +219,7 @@ export const api = {
     model: string = "gemini-flash-latest",
   ): Promise<Task> => {
     const response = await apiClient.post<Task>(
-      `/tasks/${taskId}/run?language=${encodeURIComponent(language)}&model=${encodeURIComponent(model)}`,
+      `/tasks/${taskId}/run?language=${encodeURIComponent(language)}&model=${encodeURIComponent(model)}&async_patch=true`,
       null,
       {
         timeout: 300000,
@@ -235,6 +235,17 @@ export const api = {
   ): Promise<{ task: Task; pr_url: string }> => {
     const response = await apiClient.post<{ task: Task; pr_url: string }>(
       `/tasks/${taskId}/approve?language=${encodeURIComponent(language)}`,
+    );
+    return response.data;
+  },
+
+  // Re-verify existing patches (AST + targeted sandbox + QA) with 0 LLM tokens
+  verifyTaskPatches: async (
+    taskId: string,
+    language: string = "id",
+  ): Promise<Task> => {
+    const response = await apiClient.post<Task>(
+      `/tasks/${taskId}/verify?language=${encodeURIComponent(language)}`,
     );
     return response.data;
   },
@@ -351,6 +362,7 @@ export const api = {
         selected_option: selectedOption,
         notes,
         auto_generate_patch: decision === "approve" ? autoGeneratePatch : false,
+        async_patch: decision === "approve" ? autoGeneratePatch : false,
         language,
         model,
       },

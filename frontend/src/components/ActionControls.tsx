@@ -22,12 +22,14 @@ interface ActionControlsProps {
   onApprove: (comment?: string) => void;
   onReject: (reason?: string) => void;
   onReset?: () => void;
+  onVerifyPatches?: () => void;
   onApproveProposed?: () => void;
   onRejectProposed?: (reason?: string) => void;
   isRunLoading: boolean;
   isApproveLoading: boolean;
   isRejectLoading: boolean;
   isResetLoading?: boolean;
+  isVerifyLoading?: boolean;
   isProposedActionLoading?: boolean;
 }
 
@@ -38,12 +40,14 @@ export const ActionControls: React.FC<ActionControlsProps> = ({
   onApprove,
   onReject,
   onReset,
+  onVerifyPatches,
   onApproveProposed,
   onRejectProposed,
   isRunLoading,
   isApproveLoading,
   isRejectLoading,
   isResetLoading = false,
+  isVerifyLoading = false,
   isProposedActionLoading = false,
 }) => {
   const { t, format } = useLanguage();
@@ -73,12 +77,24 @@ export const ActionControls: React.FC<ActionControlsProps> = ({
   const isPlanApprovedAwaitingPatch = task.status === 'approved' && patches.length === 0;
   const isRejected = task.status === 'rejected';
   const isFailed = task.status === 'failed';
+  const isNeedsReview = task.status === 'needs_review';
   const isPending = task.status === 'pending' || isPlanApprovedAwaitingPatch;
-  const isReady = task.status === 'patch_ready' || (task.status === 'approved' && patches.length > 0);
+  const isReady =
+    !isExploring &&
+    (task.status === 'patch_ready' || (task.status === 'approved' && patches.length > 0));
 
-  const hasPatches = patches.length > 0;
+  const activePatches = patches.filter((p) => p.status !== 'rejected');
+  const hasPatches = activePatches.length > 0;
+  const qaReview = task.verification_breakdown?.qa_review;
+  const isQaBlocked =
+    isNeedsReview ||
+    qaReview?.verdict === 'changes_requested' ||
+    qaReview?.passed === false ||
+    (task.summary ?? '').trimStart().startsWith('[Fallback Mode');
   const pipelineStep = isPrDeployed
     ? 5
+    : isExploring
+    ? 3
     : isReady || hasPatches
     ? 4
     : isPlanApprovedAwaitingPatch
@@ -133,6 +149,10 @@ export const ActionControls: React.FC<ActionControlsProps> = ({
                 ? t.actionControls.descFailed
                 : isRejected
                 ? t.actionControls.descRejected
+                : isQaBlocked
+                ? t.actionControls.descNeedsReview
+                : isExploring
+                ? t.actionControls.agentLoopExecuting
                 : isReady || hasPatches
                 ? t.actionControls.descReady
                 : t.actionControls.descPending}
@@ -165,13 +185,17 @@ export const ActionControls: React.FC<ActionControlsProps> = ({
             <span className="px-2.5 py-1 rounded-md text-xs font-code font-bold bg-light-error-container text-light-on-error-container border border-light-error">
               {t.actionControls.statusRejected}
             </span>
-          ) : isReady || hasPatches ? (
-            <span className="px-2.5 py-1 rounded-md text-xs font-code font-bold bg-success-container text-on-success-container border border-light-outline-variant">
-              {t.actionControls.statusReadyForSignOff}
+          ) : isQaBlocked ? (
+            <span className="px-2.5 py-1 rounded-md text-xs font-code font-bold bg-warning-container text-on-warning-container border border-amber-500">
+              {t.actionControls.statusNeedsReview}
             </span>
           ) : isExploring ? (
             <span className="px-2.5 py-1 rounded-md text-xs font-code font-bold bg-light-secondary-container text-light-on-secondary-container border border-light-outline-variant animate-pulse">
               {t.actionControls.statusAnalyzing}
+            </span>
+          ) : isReady || hasPatches ? (
+            <span className="px-2.5 py-1 rounded-md text-xs font-code font-bold bg-success-container text-on-success-container border border-light-outline-variant">
+              {t.actionControls.statusReadyForSignOff}
             </span>
           ) : (
             <span className="px-2.5 py-1 rounded-md text-xs font-code font-bold bg-light-surface-container text-light-on-surface border border-light-outline-variant">
@@ -401,12 +425,35 @@ export const ActionControls: React.FC<ActionControlsProps> = ({
           </div>
         ) : (
           <div className="space-y-3">
+            {(isQaBlocked || (hasPatches && task.status !== 'patch_ready')) && (
+              <div className="p-3 rounded-xl bg-warning-container border border-amber-500 text-on-warning-container text-xs font-medium flex items-start justify-between gap-3 flex-wrap">
+                <div className="flex items-start gap-2 flex-1 min-w-[200px]">
+                  <Lock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                  <span>{t.actionControls.prLockedByQa}</span>
+                </div>
+                {onVerifyPatches && hasPatches && !(task.summary ?? '').trimStart().startsWith('[Fallback Mode') && (
+                  <button
+                    onClick={onVerifyPatches}
+                    disabled={isVerifyLoading || isAnyActionLoading}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-light-surface-container-lowest border border-amber-600 text-amber-900 hover:bg-amber-50 text-xs font-bold pixel-shadow cursor-pointer disabled:opacity-50 shrink-0"
+                  >
+                    {isVerifyLoading ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                    )}
+                    <span>{isVerifyLoading ? t.actionControls.reverifyingPatchBtn : t.actionControls.reverifyPatchBtn}</span>
+                  </button>
+                )}
+              </div>
+            )}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               {/* Primary Action: Create Draft PR on ai-fix/* branch */}
               <button
                 onClick={() => onApprove()}
-                disabled={isApproveLoading || isDownloadingPatch || isRejectLoading || !hasPatches}
-                className="flex items-center justify-center gap-2 bg-success hover:bg-light-primary-container active:bg-emerald-800 text-white font-bold py-3 px-4 rounded-xl text-xs sm:text-sm transition-all pixel-shadow cursor-pointer disabled:opacity-50"
+                disabled={isApproveLoading || isDownloadingPatch || isRejectLoading || !hasPatches || isQaBlocked || task.status !== 'patch_ready'}
+                title={isQaBlocked ? t.actionControls.prLockedByQa : undefined}
+                className="flex items-center justify-center gap-2 bg-success hover:bg-light-primary-container active:bg-emerald-800 text-white font-bold py-3 px-4 rounded-xl text-xs sm:text-sm transition-all pixel-shadow cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {isApproveLoading ? (
                   <>
@@ -415,7 +462,7 @@ export const ActionControls: React.FC<ActionControlsProps> = ({
                   </>
                 ) : (
                   <>
-                    <GitPullRequest className="w-4 h-4" />
+                    {isQaBlocked ? <Lock className="w-4 h-4" /> : <GitPullRequest className="w-4 h-4" />}
                     <span>{t.actionControls.createDraftPrBtn}</span>
                   </>
                 )}

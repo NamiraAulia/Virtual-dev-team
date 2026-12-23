@@ -132,6 +132,7 @@ class TestLevel4Step2QAGatekeeper(unittest.IsolatedAsyncioTestCase):
             supabase_url="https://dummy.supabase.co",
             supabase_service_role_key="test-role-key",
             target_repo="NamiraAulia/gopos-app",
+            sandbox_workspace_dir=None,
         )
 
         mock_patch_set = PatchSet(
@@ -184,3 +185,127 @@ class TestLevel4Step2QAGatekeeper(unittest.IsolatedAsyncioTestCase):
         final_status_call = mock_db.update_task_status.call_args_list[-1]
         self.assertEqual(final_status_call.args[1], TaskStatus.PATCH_READY)
         self.assertIn("qa_review", final_status_call.kwargs["verification_breakdown"])
+
+    def test_qa_review_fails_when_multi_file_plan_is_incomplete(self):
+        multi_plan = self.plan.model_copy(
+            update={
+                "options": [
+                    self.plan.options[0],
+                    self.plan.options[1].model_copy(
+                        update={"affected_files": [f"backend/app/domain/plan_models/mod_{i}.py" for i in range(8)]}
+                    ),
+                ]
+            }
+        )
+        patch_set = PatchSet(
+            task_id=self.task.id,
+            summary="Only patched 1 of 8 files",
+            actions=[
+                PatchAction(
+                    file_path="backend/app/domain/plan_models/mod_0.py",
+                    search_block="class A: pass",
+                    replace_block="class A:\n    x: int = 1",
+                    explanation="Updated only one file",
+                )
+            ],
+        )
+        report = review_patch_against_plan(patch_set, plan=multi_plan, task=self.task, language="en")
+        self.assertFalse(report.passed)
+        self.assertEqual(report.verdict, "changes_requested")
+        self.assertFalse(report.plan_alignment_passed)
+
+    def test_qa_review_fails_when_post_patch_rescan_still_detects_issue(self):
+        complex_body = "\n".join(f"    if x == {i}:\n        return {i}" for i in range(20))
+        original_code = f"def heavy_fn(x):\n{complex_body}\n    return -1\n"
+        health_task = self.task.model_copy(
+            update={
+                "title": "[HEALTH] Refactor high_complexity in backend/app/heavy.py",
+                "description": "**Category:** high_complexity\nHigh complexity in `heavy_fn`",
+            }
+        )
+        patch_set = PatchSet(
+            task_id=health_task.id,
+            summary="Renamed variable without reducing complexity",
+            actions=[
+                PatchAction(
+                    file_path="backend/app/heavy.py",
+                    search_block="    return -1",
+                    replace_block="    return -2",
+                    explanation="Trivial change",
+                )
+            ],
+        )
+        report = review_patch_against_plan(
+            patch_set,
+            plan=None,
+            task=health_task,
+            language="en",
+            pre_patch_files={"backend/app/heavy.py": original_code},
+        )
+        self.assertFalse(report.passed)
+        self.assertEqual(report.verdict, "changes_requested")
+        self.assertTrue(any("heavy_fn" in f or "high_complexity" in f for f in report.findings))
+
+    def test_verify_syntax_patch_catches_syntax_error_and_missing_defs(self) -> None:
+        from app.infrastructure.ai.ast_verifier import verify_syntax_patch
+
+        last_good = "class Engine:\n    pass\n\ndef keep_me():\n    return 1\n\nasync def async_fn():\n    return 2\n"
+        original = "class Engine:\n    pass\n\ndef keep_me():\n    return (\n"
+
+        bad_syntax = verify_syntax_patch(original, "def broken(:\n", last_good)
+        self.assertTrue(any("syntax error" in e.lower() for e in bad_syntax))
+
+        missing_defs = verify_syntax_patch(original, "class Engine:\n    pass\n", last_good)
+        self.assertTrue(any("keep_me" in e and "async_fn" in e for e in missing_defs))
+
+        ok = verify_syntax_patch(original, last_good, last_good)
+        self.assertEqual(ok, [])
+
+    def test_qa_review_rejects_duplicate_search_block_and_missing_def(self) -> None:
+        dup_code = "def a():\n    return 1\n\ndef b():\n    return 1\n"
+        dup_patch = PatchSet(
+            task_id=self.task.id,
+            summary="Ambiguous search_block",
+            actions=[
+                PatchAction(
+                    file_path="backend/app/mod.py",
+                    search_block="    return 1",
+                    replace_block="    return 2",
+                    explanation="Ambiguous",
+                )
+            ],
+        )
+        dup_report = review_patch_against_plan(
+            dup_patch,
+            plan=None,
+            task=self.task,
+            language="en",
+            pre_patch_files={"backend/app/mod.py": dup_code},
+        )
+        self.assertFalse(dup_report.passed)
+        self.assertEqual(dup_report.verdict, "changes_requested")
+
+        last_good = "def keep_me():\n    return 1\n\ndef helper():\n    return 2\n"
+        truncated_patch = PatchSet(
+            task_id=self.task.id,
+            summary="Drops helper",
+            actions=[
+                PatchAction(
+                    file_path="backend/app/mod.py",
+                    search_block="def keep_me():\n    return 1",
+                    replace_block="def keep_me():\n    return 42",
+                    explanation="Updated",
+                )
+            ],
+        )
+        miss_report = review_patch_against_plan(
+            truncated_patch,
+            plan=None,
+            task=self.task,
+            language="en",
+            pre_patch_files={"backend/app/mod.py": "def keep_me():\n    return 1\n"},
+            last_good_contents={"backend/app/mod.py": last_good},
+        )
+        self.assertFalse(miss_report.passed)
+        self.assertEqual(miss_report.verdict, "changes_requested")
+        self.assertTrue(any("helper" in f for f in miss_report.findings))

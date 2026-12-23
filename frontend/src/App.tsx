@@ -198,11 +198,15 @@ function DashboardContent() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, []);
 
-  // 3. Fetch active task detail & patches (no polling needed - handled via SSE)
+  // 3. Fetch active task detail & patches (SSE primary + lightweight polling fallback while active)
   const { data: taskDetail } = useQuery({
     queryKey: ["task", effectiveTaskId],
     queryFn: () => (effectiveTaskId ? api.getTask(effectiveTaskId) : null),
     enabled: !!effectiveTaskId,
+    refetchInterval: (query) => {
+      const st = query.state.data?.task?.status;
+      return st === "exploring" || st === "approved" ? 4000 : false;
+    },
   });
 
   const activeTask =
@@ -211,11 +215,13 @@ function DashboardContent() {
     (tasks.length > 0 ? tasks[0] : undefined);
   const activePatches = taskDetail?.patches || [];
   const isExploring = activeTask?.status === "exploring";
+  const isStreaming = isExploring || activeTask?.status === "approved";
 
   const { data: taskLogs = [], isLoading: isLogsLoading } = useQuery({
     queryKey: ["task_logs", effectiveTaskId],
     queryFn: () => (effectiveTaskId ? api.getTaskLogs(effectiveTaskId) : []),
     enabled: !!effectiveTaskId,
+    refetchInterval: isStreaming ? 4000 : false,
   });
 
   const { data: planData, isLoading: isPlanLoading } = useQuery({
@@ -230,7 +236,7 @@ function DashboardContent() {
       : (planData as StandardPlan | null | undefined);
 
   // Real-time Server-Sent Events (SSE) Stream
-  useTaskStream(effectiveTaskId, isExploring);
+  useTaskStream(effectiveTaskId, isStreaming);
 
   // Centralized Mutations
   const {
@@ -240,6 +246,7 @@ function DashboardContent() {
     deleteMutation,
     approveMutation,
     rejectMutation,
+    verifyPatchesMutation,
     generatePlanMutation,
     decidePlanMutation,
     scanProjectMutation,
@@ -499,6 +506,14 @@ function DashboardContent() {
                     onReset={() =>
                       activeTask && resetMutation.mutate(activeTask.id)
                     }
+                    onVerifyPatches={() =>
+                      activeTask &&
+                      verifyPatchesMutation.mutate({
+                        taskId: activeTask.id,
+                        language,
+                      })
+                    }
+                    isVerifyLoading={verifyPatchesMutation.isPending}
                     onApproveProposed={() =>
                       activeTask &&
                       approveProposedMutation.mutate(activeTask.id)
@@ -529,6 +544,7 @@ function DashboardContent() {
               project={activeProject}
               report={effectiveCodeHealth}
               businessLogic={effectiveBusinessLogic}
+              existingTasks={tasks}
               isLoading={isHealthLoading}
               isExtractingLogic={isExtractingLogic || localLogicMutation.isPending}
               isCreatingTask={createMutation.isPending}

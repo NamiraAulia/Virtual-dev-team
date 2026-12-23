@@ -39,6 +39,7 @@ class TestPlanPatchAlignment(unittest.IsolatedAsyncioTestCase):
 
     def test_ast_verifier_rejects_mismatched_plan_affected_files(self) -> None:
         mock_github = MagicMock()
+        mock_github.read_full_file = lambda p, _m=mock_github: _m.read_file(p)
         mock_github.read_file.return_value = {
             "content": "def helper():\n    return 1\n",
         }
@@ -65,6 +66,7 @@ class TestPlanPatchAlignment(unittest.IsolatedAsyncioTestCase):
 
     def test_ast_verifier_accepts_matching_plan_affected_files(self) -> None:
         mock_github = MagicMock()
+        mock_github.read_full_file = lambda p, _m=mock_github: _m.read_file(p)
         mock_github.read_file.return_value = {
             "content": "def verify_token():\n    return True\n",
         }
@@ -99,62 +101,47 @@ class TestPlanPatchAlignment(unittest.IsolatedAsyncioTestCase):
         self.assertIn("backend/app/auth.py", all_files)
         self.assertNotIn("src/components/POSScreen.tsx", all_files)
 
-    def test_contextual_patch_respects_selected_option_affected_files(self) -> None:
-        uc = PatchGeneratorUseCase()
-        plan = StandardPlan(
-            task_id=self.task.id,
-            problem_summary="Token refresh bug",
-            knowns=["Issue in backend/app/auth.py"],
-            unknowns=[],
-            options=[
-                PlanOption(
-                    id="A",
-                    title="Opsi A: Quick Fix",
-                    steps=["Update backend/app/auth.py"],
-                    affected_files=["backend/app/auth.py"],
-                    estimated_effort="15m",
-                    risks="Low",
-                ),
-                PlanOption(
-                    id="B",
-                    title="Opsi B: Standard Fix",
-                    steps=["Update backend/app/routes.py"],
-                    affected_files=["backend/app/routes.py"],
-                    estimated_effort="1h",
-                    risks="Low",
-                ),
-            ],
-            impact=ImpactAssessment(
-                functionality="Fix auth",
-                data_integrity="Safe",
-                performance="Neutral",
-                security="Improved",
-            ),
-            recommendation="Option B",
-            recommendation_reason="Balanced",
-            test_suggestions=[],
-            questions_for_owner=[],
-            selected_option="B",
-        )
-        mock_github = MagicMock()
-        mock_github.read_file.return_value = {
-            "content": "from fastapi import APIRouter\nrouter = APIRouter()\n",
+    def test_contextual_fake_patch_generator_removed(self) -> None:
+        """AI failure must never be disguised as a synthetic patch."""
+        import app.use_cases.patch_context as patch_context
+
+        self.assertFalse(hasattr(patch_context, "generate_contextual_patch"))
+        self.assertFalse(hasattr(PatchGeneratorUseCase, "_generate_contextual_patch"))
+
+    def test_read_full_file_bypasses_200_line_truncation(self) -> None:
+        """Files >300 lines are truncated by read_file() (AI tool), but read_full_file() returns all lines."""
+        adapter = GitHubAdapter(token="dummy", repo_full_name="acme/web")
+        adapter._offline_mode = False
+        adapter._repo = MagicMock()
+        long_py = "\n".join([f"def fn_{i}():\n    return {i}" for i in range(220)]) + "\n"
+        adapter._file_cache["app/big_module.py"] = {
+            "path": "app/big_module.py",
+            "content": long_py,
+            "size": len(long_py),
+            "encoding": "utf-8",
         }
-        patch_set = uc._generate_contextual_patch(
-            self.task,
-            language="id",
-            plan=plan,
-            github_adapter=mock_github,
-        )
-        self.assertEqual([a.file_path for a in patch_set.actions], ["backend/app/routes.py"])
-        self.assertIn("Opsi B", patch_set.summary)
+
+        tool_view = adapter.read_file("app/big_module.py")
+        self.assertTrue(tool_view.get("truncated"))
+        self.assertEqual(tool_view["end_line"], 200)
+
+        full_view = adapter.read_full_file("app/big_module.py")
+        self.assertFalse(full_view.get("truncated", False))
+        self.assertEqual(full_view["content"], long_py)
+        self.assertIn("def fn_219():", full_view["content"])
+
+        from app.infrastructure.ai.repo_scanner import StaticPreFilter
+
+        signals = StaticPreFilter.scan_files({"app/big_module.py": full_view["content"]})
+        syntax_signals = [s for s in signals if s.category == "syntax_error"]
+        self.assertEqual(syntax_signals, [])
 
     def test_prefetch_matches_root_level_files(self) -> None:
         adapter = GitHubAdapter(token="dummy", repo_full_name="acme/web")
         with patch.object(
             adapter,
             "read_file",
-            side_effect=lambda p: {"content": f"// {p}"} if p in ("tailwind.config.js", "src/index.css") else {"error": "404"},
+            side_effect=lambda p, **kw: {"content": f"// {p}"} if p in ("tailwind.config.js", "src/index.css") else {"error": "404"},
         ):
             prefetched = adapter.prefetch_relevant_files("Check tailwind.config.js and src/index.css")
         self.assertIn("tailwind.config.js", prefetched)

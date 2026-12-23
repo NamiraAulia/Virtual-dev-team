@@ -24,12 +24,13 @@ from google import genai
 # pyrefly: ignore [missing-import]
 from google.genai import types
 
-from app.domain.patch import PatchAction, PatchProposal, PatchSet
+from app.domain.patch import PatchAction, PatchProposal, PatchSet, PatchSetOutput
 from app.domain.task import TaskRecord
 from app.domain.task_log import TaskLogEntry
 from app.infrastructure.ai.engine_common import (
     execute_github_tool,
     extract_patch_set_from_text,
+    format_missing_planned_files_notice,
     verify_patch_set_locally,
 )
 from app.infrastructure.ai.ast_verifier import verify_patch_set
@@ -181,6 +182,14 @@ class GeminiEngine:
                     if model_candidate != self.model_name:
                         logger.info("Successfully completed request using fallback model '%s'", model_candidate)
                         self.model_name = model_candidate
+                    if getattr(response, "candidates", None):
+                        finish_reason = getattr(response.candidates[0], "finish_reason", None)
+                        if finish_reason is not None:
+                            fr_str = str(finish_reason)
+                            if "MAX_TOKENS" in fr_str.upper():
+                                logger.warning("Gemini response truncated (finish_reason=%s) on model '%s'", fr_str, model_candidate)
+                            else:
+                                logger.debug("Gemini response finish_reason=%s on model '%s'", fr_str, model_candidate)
                     self.metrics.record_call(response, model_candidate)
                     return response
                 except Exception as e:
@@ -199,7 +208,7 @@ class GeminiEngine:
             if attempt == 0 and last_error and any(x in str(last_error) for x in ["429", "RESOURCE_EXHAUSTED", "Quota exceeded"]):
                 # Try to extract retry delay from error message, default to 5 seconds
                 delay_match = re.search(r"retry in (\d+(?:\.\d+)?)s", str(last_error))
-                retry_wait = min(float(delay_match.group(1)), 10.0) if delay_match else 5.0
+                retry_wait = min(float(delay_match.group(1)), 6.0) if delay_match else 3.0
                 logger.info("Gemini RPM limit reached. Auto-waiting %.1fs before retrying...", retry_wait)
                 await asyncio.sleep(retry_wait)
 
@@ -348,6 +357,8 @@ class GeminiEngine:
                 repair_config = types.GenerateContentConfig(
                     temperature=self.TEMPERATURE,
                     system_instruction=system_instruction,
+                    response_mime_type="application/json",
+                    response_schema=PatchSetOutput,
                 )
 
                 repair_response = await self._generate_content_with_fallback(
@@ -381,6 +392,7 @@ class GeminiEngine:
         language: str = "en",
         plan_context: str | None = None,
         plan_affected_files: list[str] | None = None,
+        max_tool_rounds: int | None = None,
     ) -> PatchSet:
         """
         Execute the autonomous agentic loop:
@@ -411,31 +423,65 @@ class GeminiEngine:
                 "The JSON schema keys, file paths, search_block, and replace_block must remain exact code and must NOT be translated."
             )
 
-        config = types.GenerateContentConfig(
-            temperature=self.TEMPERATURE,
-            system_instruction=sys_inst,
-            tools=self._get_tools(),
-        )
-
         # Pre-fetch relevant files from task text (and approved plan target files) to accelerate exploration
         prefetch_hint = f"{task.title}\n{task.description}"
         if plan_affected_files:
             prefetch_hint += "\n" + "\n".join(plan_affected_files)
-        prefetched = self._github.prefetch_relevant_files(prefetch_hint) or {}
+        prefetched = await asyncio.to_thread(self._github.prefetch_relevant_files, prefetch_hint) or {}
+        missing_planned: list[str] = []
         if plan_affected_files:
-            for planned_path in plan_affected_files:
-                clean_path = planned_path.strip().lstrip("./")
-                if clean_path and clean_path not in prefetched:
+            missing_paths = [
+                p.strip().lstrip("./")
+                for p in plan_affected_files
+                if p.strip().lstrip("./") and p.strip().lstrip("./") not in prefetched
+            ]
+            if missing_paths:
+                def _read_planned_file(path: str) -> tuple[str, str | None]:
                     try:
-                        file_res = self._github.read_file(file_path=clean_path)
+                        full_reader = getattr(self._github, "read_full_file", None)
+                        file_res = (
+                            full_reader(path)
+                            if callable(full_reader)
+                            else self._github.read_file(file_path=path)
+                        )
                         if isinstance(file_res, dict) and "content" in file_res and not file_res.get("error"):
-                            prefetched[clean_path] = file_res["content"]
+                            return path, file_res["content"]
                     except Exception:
                         pass
+                    return path, None
+
+                planned_results = await asyncio.gather(
+                    *(asyncio.to_thread(_read_planned_file, p) for p in missing_paths)
+                )
+                for p_path, p_content in planned_results:
+                    if p_content is not None:
+                        prefetched[p_path] = p_content
+                    else:
+                        missing_planned.append(p_path)
+        cleaned_planned = [p.strip().lstrip("./") for p in (plan_affected_files or []) if p and p.strip()]
+        missing_planned_set = set(missing_planned)
+        existing_planned = [p for p in cleaned_planned if p not in missing_planned_set]
+        all_planned_prefetched = bool(existing_planned) and all(p in prefetched for p in existing_planned)
+        use_single_turn = max_tool_rounds == 1 or all_planned_prefetched
+        config = (
+            types.GenerateContentConfig(
+                temperature=self.TEMPERATURE,
+                system_instruction=sys_inst,
+                response_mime_type="application/json",
+            )
+            if use_single_turn
+            else types.GenerateContentConfig(
+                temperature=self.TEMPERATURE,
+                system_instruction=sys_inst,
+                tools=self._get_tools(),
+            )
+        )
         context_blocks: list[str] = []
 
         if plan_context:
             context_blocks.append(f"--- [Approved Architectural Plan Specification] ---\n{plan_context}\n--- [End of Approved Plan] ---")
+        if missing_planned:
+            context_blocks.append(format_missing_planned_files_notice(missing_planned))
 
         # Ingest project architecture context if available (Phase 1 token optimization)
         proj_ctx = self._github.read_project_context()
@@ -504,14 +550,17 @@ class GeminiEngine:
 
         step_counter = 1 if prefetched else 0
         round_counter = 0
+        effective_max_rounds = 1 if use_single_turn else (
+            max(1, max_tool_rounds) if max_tool_rounds is not None else self.MAX_TOOL_ROUNDS
+        )
 
-        while round_counter < self.MAX_TOOL_ROUNDS:
+        while round_counter < effective_max_rounds:
             round_counter += 1
             logger.info(
                 "Task id=%s | Turn round %d/%d calling Gemini model...",
                 task.id,
                 round_counter,
-                self.MAX_TOOL_ROUNDS,
+                effective_max_rounds,
             )
 
             # Call Gemini
@@ -632,6 +681,8 @@ class GeminiEngine:
         final_config = types.GenerateContentConfig(
             temperature=self.TEMPERATURE,
             system_instruction=sys_inst,
+            response_mime_type="application/json",
+            response_schema=PatchSetOutput,
         )
         final_response = await self._generate_content_with_fallback(
             contents=contents,

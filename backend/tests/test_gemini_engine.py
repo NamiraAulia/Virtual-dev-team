@@ -20,6 +20,7 @@ class TestGeminiEngine(unittest.IsolatedAsyncioTestCase):
         self.mock_github.list_directory.return_value = [
             {"name": "main.py", "type": "file", "path": "main.py", "size": 120}
         ]
+        self.mock_github.read_full_file = lambda p, _m=self.mock_github: _m.read_file(p)
         self.mock_github.read_file.return_value = {
             "path": "main.py",
             "content": "def run():\n    print('error')",
@@ -133,6 +134,7 @@ class TestGeminiEngine(unittest.IsolatedAsyncioTestCase):
         self.assertIn("search_block was not found in file 'main.py'", error)
 
     def test_verify_patch_locally_missing_file(self):
+        self.mock_github.read_full_file = lambda p, _m=self.mock_github: _m.read_file(p)
         self.mock_github.read_file.side_effect = FileNotFoundError("File not found on remote")
         engine = GeminiEngine(api_key="dummy-key", github_adapter=self.mock_github)
         patch_set = PatchSet(

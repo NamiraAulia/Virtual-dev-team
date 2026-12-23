@@ -13,6 +13,7 @@ export type TaskStatus =
   | 'plan_ready'
   | 'analysis_completed'
   | 'patch_ready'
+  | 'needs_review'
   | 'approved'
   | 'pr_created'
   | 'merged_deploying'
@@ -30,6 +31,13 @@ export interface QAReviewReport {
   hygiene_passed: boolean;
   findings: string[];
   suggested_tests: string[];
+  health_delta?: {
+    category: string;
+    before_count: number;
+    after_count: number;
+    resolved: boolean;
+    files_checked: string[];
+  } | null;
 }
 
 export interface VerificationBreakdown {
@@ -76,6 +84,15 @@ export interface VerificationBreakdown {
     duration_ms?: number;
     summary?: string;
     repair_attempts?: number;
+  } | null;
+  sandbox_test?: {
+    passed?: boolean;
+    stage?: string;
+    command?: string[];
+    exit_code?: number;
+    duration_ms?: number;
+    error_summary?: string | null;
+    applied_files?: string[];
   } | null;
 }
 

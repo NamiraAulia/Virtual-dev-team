@@ -61,6 +61,12 @@ const statusConfig: Record<
     border: 'border-light-outline-variant',
     icon: <CheckCircle2 className="w-3 h-3 text-success" />,
   },
+  needs_review: {
+    bg: 'bg-amber-50',
+    text: 'text-amber-800',
+    border: 'border-amber-200',
+    icon: <AlertCircle className="w-3 h-3 text-amber-600" />,
+  },
   approved: {
     bg: 'bg-success-container',
     text: 'text-on-success-container',

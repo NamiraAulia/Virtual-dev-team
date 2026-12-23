@@ -25,6 +25,7 @@ class TestLevel4Step1(unittest.IsolatedAsyncioTestCase):
             supabase_url="https://dummy.supabase.co",
             supabase_service_role_key="test-key",
             target_repo="NamiraAulia/gopos-app",
+            sandbox_workspace_dir=None,
         )
         app.dependency_overrides[get_tasks_db] = lambda: self.mock_db
         app.dependency_overrides[get_settings] = lambda: self.mock_settings
@@ -97,6 +98,7 @@ class TestLevel4Step1(unittest.IsolatedAsyncioTestCase):
 
     def test_ast_verifier_tsx_delimiter_and_score(self):
         mock_github = MagicMock()
+        mock_github.read_full_file = lambda p, _m=mock_github: _m.read_file(p)
         mock_github.read_file.return_value = {
             "path": "src/components/POSScreen.tsx",
             "content": (

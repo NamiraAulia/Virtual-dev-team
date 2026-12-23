@@ -14,9 +14,11 @@ import os
 # pyrefly: ignore [missing-import]
 import sentry_sdk
 # pyrefly: ignore [missing-import]
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 # pyrefly: ignore [missing-import]
 from fastapi.middleware.cors import CORSMiddleware
+# pyrefly: ignore [missing-import]
+from fastapi.responses import JSONResponse
 
 from app.config import get_settings
 from app.infrastructure.database.supabase_client import SupabaseClient
@@ -120,6 +122,13 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.exception_handler(Exception)
+async def _unhandled_exception_handler(_request: Request, exc: Exception) -> JSONResponse:
+    """Return structured JSON 500 inside CORSMiddleware so browser doesn't mask it as Network Error."""
+    logger.error("Unhandled backend exception: %s", exc, exc_info=True)
+    return JSONResponse(status_code=500, content={"detail": str(exc) or "Internal Server Error"})
 
 # API Routes
 app.include_router(auth_router)

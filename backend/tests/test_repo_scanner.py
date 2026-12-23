@@ -45,6 +45,9 @@ class _FakeGitHubAdapter:
     def read_file(self, path: str) -> str | None:
         return self._files.get(path)
 
+    def read_full_file(self, path: str) -> str | None:
+        return self._files.get(path)
+
 
 class TestRepoScanner(unittest.IsolatedAsyncioTestCase):
     """Tests for Phase 2 & 3: Zero-token pre-filter, budget cap, and proactive scanner."""
@@ -206,3 +209,29 @@ class TestRepoScanner(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(report.health_score, 100)
         self.assertEqual(report.grade, "A")
         self.assertEqual(report.issue_counts.get("todo_fixme"), 20)
+
+    def test_python_docstring_with_and_or_does_not_trigger_high_complexity(self) -> None:
+        prose = " and ".join(["or if for while except"] * 20)
+        files = {
+            "backend/app/domain/clean_doc.py": (
+                f'"""\n{prose}\n"""\n\n'
+                "def simple_fn(x: int) -> int:\n"
+                f'    """{prose}"""\n'
+                "    return x + 1\n"
+            )
+        }
+        signals = StaticPreFilter.scan_files(files)
+        categories = [s.category for s in signals]
+        self.assertNotIn("high_complexity", categories)
+
+    def test_syntax_error_reports_actual_lineno_and_30_line_context(self) -> None:
+        lines = [f"x_{i} = {i}" for i in range(1, 221)]
+        lines[199] = "def broken(:"  # line 200
+        files = {"backend/app/broken_mod.py": "\n".join(lines)}
+        signals = StaticPreFilter.scan_files(files)
+        syn = [s for s in signals if s.category == "syntax_error"]
+        self.assertEqual(len(syn), 1)
+        self.assertEqual(syn[0].line_number, 200)
+        self.assertIn("170:", syn[0].snippet)
+        self.assertIn("200:", syn[0].snippet)
+        self.assertIn("220:", syn[0].snippet)

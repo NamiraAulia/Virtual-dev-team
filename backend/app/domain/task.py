@@ -39,6 +39,7 @@ class TaskStatus(str, Enum):
     PLAN_READY = "plan_ready"
     ANALYSIS_COMPLETED = "analysis_completed"
     PATCH_READY = "patch_ready"
+    NEEDS_REVIEW = "needs_review"
     APPROVED = "approved"
     PR_CREATED = "pr_created"
     MERGED_DEPLOYING = "merged_deploying"

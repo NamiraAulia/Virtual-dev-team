@@ -21,12 +21,14 @@ import type {
   CodeHealthReport,
   Project,
   StaticSignal,
+  Task,
 } from "../types";
 
 interface CodeHealthViewProps {
   project: Project | null;
   report: CodeHealthReport | null;
   businessLogic: BusinessLogicReport | null;
+  existingTasks?: Task[];
   isLoading: boolean;
   isExtractingLogic: boolean;
   isCreatingTask: boolean;
@@ -56,6 +58,7 @@ export const CodeHealthView: React.FC<CodeHealthViewProps> = ({
   project,
   report,
   businessLogic,
+  existingTasks = [],
   isLoading,
   isExtractingLogic,
   isCreatingTask,
@@ -440,7 +443,14 @@ export const CodeHealthView: React.FC<CodeHealthViewProps> = ({
             <div className="space-y-3">
               {filteredIssues.map((issue, idx) => {
                 const key = `${issue.file_path}:${issue.line_number}:${issue.category}`;
-                const alreadyCreated = !!createdKeys[key];
+                const expectedTitle = `[HEALTH] Refactor ${issue.category} in ${issue.file_path}`;
+                const expectedLocation = `${issue.file_path}:${issue.line_number}`;
+                const existsInTasks = existingTasks.some(
+                  (task) =>
+                    task.title === expectedTitle &&
+                    (!issue.line_number || (task.description || "").includes(expectedLocation)),
+                );
+                const alreadyCreated = !!createdKeys[key] || existsInTasks;
                 return (
                   <div
                     key={`${key}-${idx}`}

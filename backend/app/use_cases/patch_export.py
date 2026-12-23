@@ -78,7 +78,8 @@ def generate_unified_patch(
         f_path = patch.file_path.strip().lstrip("/")
         if f_path not in file_buffers and github is not None:
             try:
-                res = github.read_file(f_path)
+                full_reader = getattr(github, "read_full_file", None)
+                res = full_reader(f_path) if callable(full_reader) else github.read_file(f_path)
                 if "content" in res and not res.get("error"):
                     norm = res["content"].replace("\r\n", "\n")
                     file_originals[f_path] = norm

@@ -224,6 +224,7 @@ class TestSafetyGuardAndKillSwitch(unittest.IsolatedAsyncioTestCase):
 
         mock_gh = MagicMock()
         mock_gh._offline_mode = False
+        mock_gh.read_full_file = lambda p, _m=mock_gh: _m.read_file(p)
         mock_gh.read_file.return_value = "export const Badge = () => { const x = 1; return x; };"
         mock_gh.create_pull_request.return_value = "https://github.com/NamiraAulia/gopos-app/pull/42"
 
