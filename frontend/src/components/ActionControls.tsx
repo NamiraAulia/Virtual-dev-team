@@ -11,13 +11,14 @@ import {
   FolderGit2,
   GitPullRequest,
 } from 'lucide-react';
-import type { Task, PatchRecord } from '../types';
+import type { Task, PatchRecord, StandardPlan } from '../types';
 import { useLanguage } from '../context/LanguageContext';
 import { api } from '../api/client';
 
 interface ActionControlsProps {
   task: Task | undefined;
   patches: PatchRecord[];
+  plan?: StandardPlan | null;
   onRun: () => void;
   onApprove: (comment?: string) => void;
   onReject: (reason?: string) => void;
@@ -36,6 +37,7 @@ interface ActionControlsProps {
 export const ActionControls: React.FC<ActionControlsProps> = ({
   task,
   patches,
+  plan,
   onRun,
   onApprove,
   onReject,
@@ -72,9 +74,12 @@ export const ActionControls: React.FC<ActionControlsProps> = ({
     task.status === 'pr_created' ||
     task.status === 'merged_deploying' ||
     task.status === 'healed_verified';
-  const isPlanReady = task.status === 'plan_ready';
+  const hasSelectedOption = Boolean(plan?.selected_option);
+  const isPlanReady = task.status === 'plan_ready' && !hasSelectedOption;
   const isAnalysisCompleted = task.status === 'analysis_completed';
-  const isPlanApprovedAwaitingPatch = task.status === 'approved' && patches.length === 0;
+  const isPlanApprovedAwaitingPatch =
+    (task.status === 'approved' || (task.status === 'plan_ready' && hasSelectedOption)) &&
+    patches.length === 0;
   const isRejected = task.status === 'rejected';
   const isFailed = task.status === 'failed';
   const isNeedsReview = task.status === 'needs_review';

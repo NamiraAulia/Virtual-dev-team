@@ -235,3 +235,30 @@ class TestRepoScanner(unittest.IsolatedAsyncioTestCase):
         self.assertIn("170:", syn[0].snippet)
         self.assertIn("200:", syn[0].snippet)
         self.assertIn("220:", syn[0].snippet)
+
+    def test_python_ast_scan_avoids_string_and_docstring_false_positives(self) -> None:
+        files = {
+            "backend/app/infrastructure/ai/auditor.py": (
+                '"""\n'
+                "Rule: blocks eval(x), exec(y), except Exception: pass, and TODO/FIXME.\n"
+                '"""\n'
+                'PATTERN = r"\\b(eval|exec)\\s*\\("\n'
+                "def safe_check(model):\n"
+                "    # TODO: refine heuristic\n"
+                "    return model.eval()\n"
+            )
+        }
+        signals = StaticPreFilter.scan_files(files)
+        categories = [s.category for s in signals]
+        self.assertNotIn("code_injection_risk", categories)
+        self.assertNotIn("swallowed_exception", categories)
+        self.assertEqual(categories.count("todo_fixme"), 1)
+
+    def test_partial_scan_skips_unused_function_false_positives(self) -> None:
+        files = {
+            f"backend/app/services/mod_{i}.py": f"def service_fn_{i}(x):\n    return x + {i}\n"
+            for i in range(6)
+        }
+        report = StaticPreFilter.compute_health_report(files, is_partial_scan=True)
+        self.assertNotIn("unused_function", report.issue_counts)
+        self.assertEqual(report.health_score, 100)

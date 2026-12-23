@@ -10,7 +10,9 @@ Repo Map (signatures + targeted snippets) before any LLM call is made.
 
 import ast
 import hashlib
+import io
 import re
+import tokenize
 from typing import Literal, Optional
 
 # pyrefly: ignore [missing-import]
@@ -31,20 +33,23 @@ IGNORED_PATH_PARTS = (
 )
 SOURCE_EXTENSIONS = (".py", ".go", ".ts", ".tsx", ".js", ".jsx", ".json")
 
-_STATIC_RULES: list[tuple[str, str, re.Pattern[str]]] = [
+_COMMON_STATIC_RULES: list[tuple[str, str, re.Pattern[str]]] = [
     ("hardcoded_secret", "high", re.compile(r"(AIza[0-9A-Za-z_-]{20,}|ghp_[0-9A-Za-z]{20,}|sk-[0-9A-Za-z]{20,}|AKIA[0-9A-Z]{16})")),
-    ("code_injection_risk", "high", re.compile(r"(\beval\s*\(|\bexec\s*\(|dangerouslySetInnerHTML|\binnerHTML\s*=)")),
-    ("command_injection_risk", "high", re.compile(r"(subprocess\.[A-Za-z_]+\([^)]*shell\s*=\s*True|\bos\.system\s*\()")),
-    ("tls_verification_disabled", "high", re.compile(r"(\bverify\s*=\s*False\b|InsecureSkipVerify\s*:\s*true)")),
     ("sql_string_interpolation", "high", re.compile(r"(execute\(\s*f[\"'][^\"']*(?:SELECT|INSERT|UPDATE|DELETE)\b|fmt\.Sprintf\([^)]*(?:SELECT|INSERT|UPDATE|DELETE)\b)", re.IGNORECASE)),
+    ("wildcard_cors", "medium", re.compile(r"allow_origins\s*=\s*\[\s*[\"']\*[\"']\s*\]")),
+]
+
+_NON_PYTHON_STATIC_RULES: list[tuple[str, str, re.Pattern[str]]] = [
+    ("code_injection_risk", "high", re.compile(r"(\beval\s*\(|dangerouslySetInnerHTML|\binnerHTML\s*=)")),
+    ("command_injection_risk", "high", re.compile(r"(\bexec\s*\(|child_process\.exec\s*\()")),
+    ("tls_verification_disabled", "high", re.compile(r"(InsecureSkipVerify\s*:\s*true|NODE_TLS_REJECT_UNAUTHORIZED\s*=\s*['\"]0['\"])")),
     ("go_command_exec", "medium", re.compile(r"\bexec\.Command\s*\(")),
     ("go_panic_call", "medium", re.compile(r"\bpanic\s*\(")),
-    ("wildcard_cors", "medium", re.compile(r"allow_origins\s*=\s*\[\s*[\"']\*[\"']\s*\]")),
-    ("bare_except", "medium", re.compile(r"^\s*except\s*:\s*(pass)?\s*$", re.MULTILINE)),
-    ("swallowed_exception", "medium", re.compile(r"^\s*except\s+Exception(?:\s+as\s+\w+)?\s*:\s*\n\s*pass\s*$", re.MULTILINE)),
     ("debug_leftover", "low", re.compile(r"\b(debugger|console\.log\()\b")),
     ("todo_fixme", "low", re.compile(r"\b(FIXME|XXX|HACK|TODO)\b")),
 ]
+
+_TODO_PATTERN = re.compile(r"\b(FIXME|XXX|HACK|TODO)\b")
 
 
 class StaticSignal(BaseModel):
@@ -356,8 +361,143 @@ class StaticPreFilter:
         )
 
     @classmethod
+    def _scan_python_ast(cls, path: str, content: str) -> list[StaticSignal]:
+        """Scan Python code using AST and tokenize to avoid false positives in strings/docstrings."""
+        signals: list[StaticSignal] = []
+
+        # 1. Comment-only TODO/FIXME scan via tokenize
+        try:
+            tokens = tokenize.generate_tokens(io.StringIO(content).readline)
+            for tok in tokens:
+                if tok.type == tokenize.COMMENT and _TODO_PATTERN.search(tok.string):
+                    line_no = tok.start[0]
+                    signals.append(
+                        StaticSignal(
+                            file_path=path,
+                            line_number=line_no,
+                            category="todo_fixme",
+                            severity="low",
+                            message=f"Detected todo_fixme at {path}:{line_no}",
+                            snippet=cls.extract_snippet(content, line_no),
+                        )
+                    )
+        except (tokenize.TokenError, IndentationError):
+            pass
+
+        # 2. AST structural security & exception hygiene checks
+        try:
+            tree = ast.parse(content)
+        except SyntaxError:
+            return signals
+
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ExceptHandler):
+                if node.type is None:
+                    signals.append(
+                        StaticSignal(
+                            file_path=path,
+                            line_number=node.lineno,
+                            category="bare_except",
+                            severity="medium",
+                            message=f"Detected bare_except at {path}:{node.lineno}",
+                            snippet=cls.extract_snippet(content, node.lineno),
+                        )
+                    )
+                elif cls._is_swallowed_exception(node):
+                    signals.append(
+                        StaticSignal(
+                            file_path=path,
+                            line_number=node.lineno,
+                            category="swallowed_exception",
+                            severity="medium",
+                            message=f"Detected swallowed_exception at {path}:{node.lineno}",
+                            snippet=cls.extract_snippet(content, node.lineno),
+                        )
+                    )
+            elif isinstance(node, ast.Call):
+                if isinstance(node.func, ast.Name) and node.func.id in ("eval", "exec"):
+                    signals.append(
+                        StaticSignal(
+                            file_path=path,
+                            line_number=node.lineno,
+                            category="code_injection_risk",
+                            severity="high",
+                            message=f"Detected code_injection_risk ({node.func.id}) at {path}:{node.lineno}",
+                            snippet=cls.extract_snippet(content, node.lineno),
+                        )
+                    )
+                elif isinstance(node.func, ast.Attribute):
+                    owner = getattr(node.func.value, "id", None)
+                    attr = node.func.attr
+                    if owner == "os" and attr == "system":
+                        signals.append(
+                            StaticSignal(
+                                file_path=path,
+                                line_number=node.lineno,
+                                category="command_injection_risk",
+                                severity="high",
+                                message=f"Detected command_injection_risk (os.system) at {path}:{node.lineno}",
+                                snippet=cls.extract_snippet(content, node.lineno),
+                            )
+                        )
+                    elif owner == "subprocess" and any(
+                        kw.arg == "shell" and isinstance(kw.value, ast.Constant) and kw.value.value is True
+                        for kw in node.keywords
+                    ):
+                        signals.append(
+                            StaticSignal(
+                                file_path=path,
+                                line_number=node.lineno,
+                                category="command_injection_risk",
+                                severity="high",
+                                message=f"Detected command_injection_risk (subprocess.{attr} shell=True) at {path}:{node.lineno}",
+                                snippet=cls.extract_snippet(content, node.lineno),
+                            )
+                        )
+                if any(
+                    kw.arg == "verify" and isinstance(kw.value, ast.Constant) and kw.value.value is False
+                    for kw in node.keywords
+                ):
+                    signals.append(
+                        StaticSignal(
+                            file_path=path,
+                            line_number=node.lineno,
+                            category="tls_verification_disabled",
+                            severity="high",
+                            message=f"Detected tls_verification_disabled at {path}:{node.lineno}",
+                            snippet=cls.extract_snippet(content, node.lineno),
+                        )
+                    )
+        return signals
+
+    @staticmethod
+    def _is_swallowed_exception(handler: ast.ExceptHandler) -> bool:
+        """Return True when an Exception/BaseException handler only contains pass or ellipsis."""
+        is_broad = False
+        if isinstance(handler.type, ast.Name) and handler.type.id in ("Exception", "BaseException"):
+            is_broad = True
+        elif isinstance(handler.type, ast.Tuple):
+            is_broad = any(
+                isinstance(el, ast.Name) and el.id in ("Exception", "BaseException")
+                for el in handler.type.elts
+            )
+        if not is_broad or len(handler.body) != 1:
+            return False
+        stmt = handler.body[0]
+        if isinstance(stmt, ast.Pass):
+            return True
+        return (
+            isinstance(stmt, ast.Expr)
+            and isinstance(stmt.value, ast.Constant)
+            and stmt.value.value is Ellipsis
+        )
+
+    @classmethod
     def scan_files(
-        cls, files: dict[str, str], include_cross_file: bool = True
+        cls,
+        files: dict[str, str],
+        include_cross_file: bool = True,
+        is_partial_scan: bool = False,
     ) -> list[StaticSignal]:
         """Run zero-token static & code health checks across candidate files."""
         signals: list[StaticSignal] = []
@@ -386,9 +526,9 @@ class StaticPreFilter:
                         )
                     )
 
-            # 2. Regex static rules (skip test fixtures & rule definitions to avoid self-matching)
+            # 2. Static rules (AST-based for Python; regex rules for non-Python & common secrets)
             if not is_test_or_rule_file:
-                for category, severity, pattern in _STATIC_RULES:
+                for category, severity, pattern in _COMMON_STATIC_RULES:
                     for match in pattern.finditer(content):
                         line_no = content[: match.start()].count("\n") + 1
                         signals.append(
@@ -401,6 +541,22 @@ class StaticPreFilter:
                                 snippet=cls.extract_snippet(content, line_no),
                             )
                         )
+                if path.endswith(".py"):
+                    signals.extend(cls._scan_python_ast(path, content))
+                else:
+                    for category, severity, pattern in _NON_PYTHON_STATIC_RULES:
+                        for match in pattern.finditer(content):
+                            line_no = content[: match.start()].count("\n") + 1
+                            signals.append(
+                                StaticSignal(
+                                    file_path=path,
+                                    line_number=line_no,
+                                    category=category,
+                                    severity=severity,  # type: ignore[arg-type]
+                                    message=f"Detected {category} at {path}:{line_no}",
+                                    snippet=cls.extract_snippet(content, line_no),
+                                )
+                            )
 
             # 3. Structural & Code Health metrics (complexity, size, coupling, architecture)
             imports, funcs = cls._extract_imports_and_functions(path, content)
@@ -473,16 +629,24 @@ class StaticPreFilter:
 
         if include_cross_file and len(file_funcs) >= 2:
             signals.extend(cls._find_similar_code_blocks(files))
-            signals.extend(cls._find_unused_functions(files, file_funcs))
+            if not is_partial_scan:
+                signals.extend(cls._find_unused_functions(files, file_funcs))
 
         return signals
 
     @classmethod
     def compute_health_report(
-        cls, files: dict[str, str], signals: Optional[list[StaticSignal]] = None
+        cls,
+        files: dict[str, str],
+        signals: Optional[list[StaticSignal]] = None,
+        is_partial_scan: bool = False,
     ) -> CodeHealthReport:
         """Build a 0-100 Code Health Report from scanned files and static signals."""
-        resolved_signals = signals if signals is not None else cls.scan_files(files)
+        resolved_signals = (
+            signals
+            if signals is not None
+            else cls.scan_files(files, is_partial_scan=is_partial_scan)
+        )
         total_loc = 0
         total_functions = 0
         for path, content in files.items():
@@ -500,8 +664,8 @@ class StaticPreFilter:
             if sig.category not in _INFO_ONLY_CATEGORIES:
                 raw_penalty += _HEALTH_WEIGHTS.get(sig.severity, 1.0)
 
-        scale = max(10, files_analyzed)
-        normalized_penalty = round((raw_penalty / scale) * 18.0)
+        kloc = max(1.0, total_loc / 1000.0)
+        normalized_penalty = round((raw_penalty / kloc) * 2.5)
         score = max(0, min(100, 100 - normalized_penalty))
         if score >= 90:
             grade = "A"
@@ -514,6 +678,12 @@ class StaticPreFilter:
         else:
             grade = "F"
 
+        severity_rank = {"critical": 0, "high": 1, "medium": 2, "low": 3}
+        prioritized_signals = sorted(
+            resolved_signals,
+            key=lambda sig: severity_rank.get(sig.severity, 4),
+        )
+
         return CodeHealthReport(
             health_score=score,
             grade=grade,
@@ -521,5 +691,5 @@ class StaticPreFilter:
             total_functions=total_functions,
             total_loc=total_loc,
             issue_counts=issue_counts,
-            issues=resolved_signals[:50],
+            issues=prioritized_signals[:200],
         )

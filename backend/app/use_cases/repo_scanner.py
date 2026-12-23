@@ -296,7 +296,10 @@ class RepoScannerUseCase:
             max_files=max_files,
             path_filter=StaticPreFilter.is_scannable_path,
         )
-        return StaticPreFilter.compute_health_report(file_contents)
+        return StaticPreFilter.compute_health_report(
+            file_contents,
+            is_partial_scan=len(file_contents) >= max_files,
+        )
 
     def extract_business_logic(
         self,

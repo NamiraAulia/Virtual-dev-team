@@ -483,6 +483,7 @@ function DashboardContent() {
                   <ActionControls
                     task={activeTask}
                     patches={activePatches}
+                    plan={activePlan}
                     onRun={() =>
                       activeTask &&
                       runMutation.mutate({

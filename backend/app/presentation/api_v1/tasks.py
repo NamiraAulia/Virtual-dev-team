@@ -162,7 +162,11 @@ async def _run_async_patch_generation(
             fallback_status = (
                 TaskStatus.NEEDS_REVIEW
                 if existing_patches
-                else (TaskStatus.PLAN_READY if plan else TaskStatus.PENDING)
+                else (
+                    TaskStatus.APPROVED
+                    if (plan and getattr(plan, "selected_option", None))
+                    else (TaskStatus.PLAN_READY if plan else TaskStatus.PENDING)
+                )
             )
             db.update_task_status(task_id, fallback_status)
             db.append_log(
@@ -782,9 +786,13 @@ async def run_task(
             return updated_task
 
         if task.status == TaskStatus.PLAN_READY:
-            raise InvalidTaskStatusError(
-                "Plan is ready. Please approve an option (A/B/C) via /decide before running Coder & QA."
-            )
+            existing_plan = db.get_plan(task_id)
+            if existing_plan and getattr(existing_plan, "selected_option", None):
+                task = db.update_task_status(task_id, TaskStatus.APPROVED) or task
+            else:
+                raise InvalidTaskStatusError(
+                    "Plan is ready. Please approve an option (A/B/C) via /decide before running Coder & QA."
+                )
 
         if async_patch:
             bg_task = asyncio.create_task(
