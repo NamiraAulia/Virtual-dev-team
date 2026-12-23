@@ -116,6 +116,10 @@ export const CodeHealthView: React.FC<CodeHealthViewProps> = ({
   }
 
   const categories = report ? Object.keys(report.issue_counts) : [];
+  const totalIssuesCount = report
+    ? Object.values(report.issue_counts).reduce((sum, count) => sum + count, 0) ||
+      report.issues.length
+    : 0;
   const filteredIssues =
     report?.issues.filter(
       (issue) => selectedCategory === "all" || issue.category === selectedCategory,
@@ -395,7 +399,7 @@ export const CodeHealthView: React.FC<CodeHealthViewProps> = ({
                 {t.codeHealth.issuesLabel}
               </p>
               <p className="font-code text-2xl font-bold text-light-on-surface mt-1">
-                {report.issues.length}
+                {totalIssuesCount}
               </p>
             </div>
           </div>
@@ -412,7 +416,7 @@ export const CodeHealthView: React.FC<CodeHealthViewProps> = ({
                     : "bg-light-surface-container-lowest text-light-on-surface-variant border-light-outline-variant"
                 }`}
               >
-                {t.codeHealth.allFilter} ({report.issues.length})
+                {t.codeHealth.allFilter} ({totalIssuesCount})
               </button>
               {categories.map((cat) => (
                 <button

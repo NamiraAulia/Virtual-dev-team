@@ -183,6 +183,25 @@ def _extract_target_issue_info(task: TaskRecord | None) -> tuple[str | None, str
     return category, func_name
 
 
+def _read_workspace_file(workspace_dir: str | None, rel_path: str) -> str | None:
+    """Read a workspace file, handling both repo-root and backend-subdir CWDs."""
+    if not workspace_dir:
+        return None
+    from pathlib import Path
+
+    ws_root = Path(workspace_dir)
+    candidates = [ws_root / rel_path]
+    if ws_root.name == "backend" and rel_path.startswith("backend/"):
+        candidates.append(ws_root.parent / rel_path)
+    for candidate in candidates:
+        if candidate.is_file():
+            try:
+                return candidate.read_text(encoding="utf-8", errors="replace")
+            except Exception:
+                return None
+    return None
+
+
 def _rescan_patched_files(
     patch_set: PatchSet,
     task: TaskRecord | None,
@@ -194,7 +213,6 @@ def _rescan_patched_files(
     if not category:
         return True, [], None
 
-    from pathlib import Path
     from app.infrastructure.ai.repo_scanner import StaticPreFilter
 
     pre_contents: dict[str, str] = {}
@@ -205,12 +223,7 @@ def _rescan_patched_files(
         if pre_patch_files and rel_path in pre_patch_files:
             base_content = pre_patch_files[rel_path]
         elif workspace_dir:
-            candidate = Path(workspace_dir) / rel_path
-            if candidate.is_file():
-                try:
-                    base_content = candidate.read_text(encoding="utf-8", errors="replace")
-                except Exception:
-                    base_content = None
+            base_content = _read_workspace_file(workspace_dir, rel_path)
         if base_content is None:
             continue
         pre_contents[rel_path] = base_content
@@ -232,7 +245,7 @@ def _rescan_patched_files(
         return True, [], None
 
     def _matching_signals(files_map: dict[str, str]) -> list[str]:
-        sigs = StaticPreFilter.scan_files(files_map)
+        sigs = StaticPreFilter.scan_files(files_map, include_cross_file=False)
         hits: list[str] = []
         for sig in sigs:
             if sig.category != category:
@@ -412,12 +425,7 @@ def review_patch_against_plan(
             if pre_patch_files and rel_path in pre_patch_files:
                 base_content = pre_patch_files[rel_path]
             elif workspace_dir:
-                candidate = Path(workspace_dir) / rel_path
-                if candidate.is_file():
-                    try:
-                        base_content = candidate.read_text(encoding="utf-8", errors="replace")
-                    except Exception:
-                        base_content = None
+                base_content = _read_workspace_file(workspace_dir, rel_path)
             if base_content is None:
                 continue
             if action.search_block:

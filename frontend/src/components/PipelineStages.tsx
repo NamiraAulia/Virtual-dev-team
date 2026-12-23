@@ -43,15 +43,17 @@ export const PipelineStages: React.FC<PipelineStagesProps> = ({
   const isStage3Active =
     !isTerminated &&
     (status === 'plan_ready' ||
+      (status === 'approved' && !hasPatches) ||
       ((status === 'patch_ready' || hasPatches) &&
         !hasPr &&
-        status !== 'approved' &&
         !isPostPr));
   const isStage3Done =
-    !isTerminated && (status === 'approved' || isPostPr || hasPr);
-  const isStage4Done =
-    !isTerminated && (status === 'approved' || isPostPr || hasPr);
-  const isStage4Active = !isTerminated && status === 'patch_ready' && !hasPr;
+    !isTerminated && ((status === 'approved' && hasPatches) || isPostPr || hasPr);
+  const isStage4Done = !isTerminated && (isPostPr || hasPr);
+  const isStage4Active =
+    !isTerminated &&
+    (status === 'patch_ready' || (status === 'approved' && hasPatches)) &&
+    !hasPr;
 
   return (
     <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
